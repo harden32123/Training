@@ -49,8 +49,8 @@ export function renderLineChartSVG({
   const gridSvg = ticks.map(v => {
     const y = yOf(v);
     return `
-      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3 3"/>
-      <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#64748B" font-size="10">${v.toFixed(1)}</text>
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--chart-grid, rgba(255,255,255,0.06))" stroke-dasharray="3 3"/>
+      <text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="var(--chart-label, #64748B)" font-size="10">${v.toFixed(1)}</text>
     `;
   }).join('');
 
@@ -70,9 +70,9 @@ export function renderLineChartSVG({
     const showLabel = i === 0 || i === coords.length - 1 || i % step === 0;
     const isLast = i === coords.length - 1;
     return `
-      <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isLast ? 4.5 : 3}" fill="${isLast ? color : '#0B0E14'}" stroke="${color}" stroke-width="2"/>
+      <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${isLast ? 4.5 : 3}" fill="${isLast ? color : 'var(--bg-card, #0B0E14)'}" stroke="${color}" stroke-width="2"/>
       ${isLast ? `<text x="${c.x.toFixed(1)}" y="${(c.y - 9).toFixed(1)}" text-anchor="middle" fill="${color}" font-size="10" font-weight="700">${Number(c.value).toFixed(1)}${unit}</text>` : ''}
-      ${showLabel ? `<text x="${c.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#64748B" font-size="9.5">${c.label}</text>` : ''}
+      ${showLabel ? `<text x="${c.x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--chart-label, #64748B)" font-size="9.5">${c.label}</text>` : ''}
     `;
   }).join('');
 
@@ -114,11 +114,11 @@ export function renderBarChartSVG({ bars = [], color = '#00E59B', height = 140, 
     const bh = Math.max(v > 0 ? 4 : 1, (v / maxV) * innerH);
     const x = padL + i * slotW + (slotW - barW) / 2;
     const y = padT + innerH - bh;
-    const fill = v > 0 ? (b.color || color) : 'rgba(255,255,255,0.08)';
+    const fill = v > 0 ? (b.color || color) : 'var(--chart-empty-bar, rgba(255,255,255,0.08))';
     return `
       <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="${fill}"/>
-      ${v > 0 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" fill="#CBD5E1" font-size="9.5">${v}${unit}</text>` : ''}
-      <text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="#64748B" font-size="9.5">${b.label}</text>
+      ${v > 0 ? `<text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" fill="var(--text-muted, #CBD5E1)" font-size="9.5">${v}${unit}</text>` : ''}
+      <text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--chart-label, #64748B)" font-size="9.5">${b.label}</text>
     `;
   }).join('');
 

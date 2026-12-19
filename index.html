@@ -12,6 +12,16 @@
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="stylesheet" href="./styles.css">
+  <script>
+    try {
+      var _s = JSON.parse(localStorage.getItem('apex_athlete_state_v1') || '{}');
+      var _t = (_s.profile && _s.profile.settings && _s.profile.settings.theme) || 'dark';
+      var _eff = _t === 'system'
+        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+        : _t;
+      document.documentElement.setAttribute('data-theme', _eff);
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -34,6 +44,15 @@
         <button id="btn-env-pill" class="env-pill" type="button" title="切换健身房/居家模式">
           <span class="env-dot"></span>
           <span id="env-pill-text">健身房</span>
+        </button>
+        <button id="btn-theme-toggle" class="icon-btn" type="button" aria-label="切换深浅色主题" title="切换深浅色界面">
+          <svg id="theme-icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
         </button>
         <button id="btn-open-settings" class="icon-btn" type="button" aria-label="设置与备份">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

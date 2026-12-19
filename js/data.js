@@ -33,6 +33,7 @@ export const DEFAULT_PROFILE = {
   },
   // 声音与体验设置
   settings: {
+    theme: 'dark',           // 'dark' | 'light' | 'system'
     soundEnabled: true,
     vibrateEnabled: true,
     soundVolume: 0.65,

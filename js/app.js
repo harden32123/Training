@@ -73,6 +73,38 @@ function persist() {
   saveState(state);
 }
 
+// 主题切换（深色运动风 / 浅色极简风 / 跟随系统）
+function resolveEffectiveTheme(mode) {
+  const m = mode || state.profile.settings.theme || 'dark';
+  if (m === 'system') {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  return m === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(mode) {
+  const eff = resolveEffectiveTheme(mode);
+  document.documentElement.setAttribute('data-theme', eff);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', eff === 'light' ? '#F3F6FA' : '#0B0E14');
+  const sun = $('#theme-icon-sun');
+  const moon = $('#theme-icon-moon');
+  if (sun && moon) {
+    // 深色时显示太阳图标（点击切浅色），浅色时显示月亮图标（点击切深色）
+    sun.style.display = eff === 'dark' ? 'block' : 'none';
+    moon.style.display = eff === 'light' ? 'block' : 'none';
+  }
+}
+
+function toggleThemeQuick() {
+  const curEff = resolveEffectiveTheme();
+  const next = curEff === 'dark' ? 'light' : 'dark';
+  state.profile.settings.theme = next;
+  persist();
+  applyTheme(next);
+  showToast(next === 'light' ? '已切换为浅色界面' : '已切换为深色运动风');
+}
+
 // 取得当前生效环境与周期信息
 function getTodayContext() {
   const today = getTodayStr();
@@ -1384,7 +1416,15 @@ function openSettingsModal() {
     </div>
 
     <div class="card" style="padding:12px">
-      <div class="card-kicker blue" style="margin-bottom:4px">倒计时提示音与震动</div>
+      <div class="card-kicker blue" style="margin-bottom:6px">界面主题与提示音</div>
+      <div class="field" style="margin-bottom:8px">
+        <label>外观主题</label>
+        <select class="select" id="set-theme">
+          <option value="dark" ${(p.settings.theme || 'dark') === 'dark' ? 'selected' : ''}>深色运动风（默认）</option>
+          <option value="light" ${p.settings.theme === 'light' ? 'selected' : ''}>浅色极简风</option>
+          <option value="system" ${p.settings.theme === 'system' ? 'selected' : ''}>跟随手机系统自动切换</option>
+        </select>
+      </div>
       <div class="switch-row">
         <span>启用 3-2-1 倒计时与完成提示音</span>
         <input id="set-sound" type="checkbox" ${p.settings.soundEnabled ? 'checked' : ''}>
@@ -1433,11 +1473,13 @@ function openSettingsModal() {
       p.nutritionTargets.proteinG = Number(body.querySelector('#set-pro').value) || p.nutritionTargets.proteinG;
       p.nutritionTargets.carbsG = Number(body.querySelector('#set-carb').value) || p.nutritionTargets.carbsG;
       p.nutritionTargets.fatG = Number(body.querySelector('#set-fat').value) || p.nutritionTargets.fatG;
+      p.settings.theme = body.querySelector('#set-theme').value || 'dark';
       p.settings.soundEnabled = body.querySelector('#set-sound').checked;
       p.settings.autoStartTimer = body.querySelector('#set-autotimer').checked;
       p.settings.vibrateEnabled = body.querySelector('#set-vibrate').checked;
       state.activeDraft = null;
       persist();
+      applyTheme(p.settings.theme);
       closeModal();
       renderCurrentView();
       showToast('设置已保存并重新同步建议重量');
@@ -1495,8 +1537,16 @@ async function init() {
   });
 
   // 顶部栏
+  applyTheme(state.profile.settings.theme);
   $('#btn-env-pill').addEventListener('click', toggleEnvMode);
+  $('#btn-theme-toggle').addEventListener('click', toggleThemeQuick);
   $('#btn-open-settings').addEventListener('click', openSettingsModal);
+
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if (state.profile.settings.theme === 'system') applyTheme('system');
+    });
+  }
 
   // 弹窗关闭
   $('#modal-close').addEventListener('click', closeModal);
