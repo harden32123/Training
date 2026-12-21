@@ -2,8 +2,29 @@
 import { DEFAULT_PROFILE, getTodayStr } from './data.js';
 
 const STORAGE_KEY = 'apex_athlete_state_v1';
+const AI_KEY_STORAGE = 'apex_athlete_ai_key_v1';
 const PHOTO_DB_NAME = 'apex_athlete_photos_v1';
 const PHOTO_STORE = 'photos';
+
+// API Key 单独保存在手机本地，绝不随 JSON 导出备份泄露
+export function getSavedApiKey() {
+  try {
+    return (localStorage.getItem(AI_KEY_STORAGE) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedApiKey(key) {
+  try {
+    const clean = String(key || '').trim();
+    if (!clean) localStorage.removeItem(AI_KEY_STORAGE);
+    else localStorage.setItem(AI_KEY_STORAGE, clean);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function createInitialState() {
   const today = getTodayStr();
@@ -56,6 +77,10 @@ export function loadState() {
         settings: {
           ...base.profile.settings,
           ...(parsed.profile?.settings || {})
+        },
+        aiConfig: {
+          ...base.profile.aiConfig,
+          ...(parsed.profile?.aiConfig || {})
         }
       },
       workouts: Array.isArray(parsed.workouts) ? parsed.workouts : [],

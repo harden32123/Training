@@ -1,5 +1,6 @@
 // 个人定制运动表现训练数据与 16 周周期化计划（2026-12-21 → 2027-04-11）
 // 针对：男 / 21岁 / 169cm / 76kg(≈21%体脂) → 目标72kg | 深蹲5×5 110kg | 卧推5×5 75kg | 引体7-8次(背部强化)
+// 寒假居家器械：10kg×2 可调节小哑铃 + 1 条弹力带 + 徒手/椅子/地面/户外（无单杠、无壶铃、无健腹轮）
 
 export const DEFAULT_PROFILE = {
   name: 'APEX Athlete',
@@ -10,7 +11,6 @@ export const DEFAULT_PROFILE = {
   currentWeightKg: 76.0,
   targetWeightKg: 72.0,
   estBodyFatPct: 21.0,
-  // 基准成绩（用于自动估算起始重量与进步曲线）
   benchmarks: {
     squat5x5: 110,      // kg
     bench5x5: 75,       // kg
@@ -18,12 +18,10 @@ export const DEFAULT_PROFILE = {
     deadliftEst: 130,   // kg（估算，可修改）
     run5kMin: 26.5      // 估算5km分钟数（可修改）
   },
-  // 关键日程节点
-  planStartDate: '2026-12-21',      // 第1周周一（支持任意调整）
-  winterBreakStart: '2027-01-10',   // 寒假开始（自动切居家模式）
-  winterBreakEnd: '2027-02-22',     // 开学返校（自动切健身房模式）
-  manualModeOverride: null,         // null=按日程自动 | 'gym' | 'home'
-  // 饮食目标（减脂塑形：微热量缺口 ~450 kcal，高蛋白保肌）
+  planStartDate: '2026-12-21',
+  winterBreakStart: '2027-01-10',
+  winterBreakEnd: '2027-02-22',
+  manualModeOverride: null, // null=按日程自动 | 'gym' | 'home'
   nutritionTargets: {
     calories: 2200,
     proteinG: 155,
@@ -31,7 +29,6 @@ export const DEFAULT_PROFILE = {
     fatG: 65,
     waterL: 2.8
   },
-  // 声音与体验设置
   settings: {
     theme: 'dark',           // 'dark' | 'light' | 'system'
     soundEnabled: true,
@@ -39,10 +36,14 @@ export const DEFAULT_PROFILE = {
     soundVolume: 0.65,
     defaultRestSec: 90,
     autoStartTimer: true
+  },
+  // 非敏感的 AI 接口配置（API Key 单独存在 localStorage 的独立键中，绝不随导出泄漏）
+  aiConfig: {
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat'
   }
 };
 
-// 计算 Epley 估算 1RM（针对 5×5 做组重量用保守系数）
 export function estimate1RM(weightKg, reps) {
   const w = Number(weightKg) || 0;
   const r = Number(reps) || 0;
@@ -51,7 +52,6 @@ export function estimate1RM(weightKg, reps) {
   return Math.round((w * (1 + r / 30)) * 10) / 10;
 }
 
-// 计算 Mifflin-St Jeor BMR & TDEE
 export function calcMetabolism(profile) {
   const w = Number(profile.currentWeightKg) || 76;
   const h = Number(profile.heightCm) || 169;
@@ -59,7 +59,7 @@ export function calcMetabolism(profile) {
   const bmr = profile.sex === 'female'
     ? 10 * w + 6.25 * h - 5 * a - 161
     : 10 * w + 6.25 * h - 5 * a + 5;
-  const tdee = Math.round(bmr * 1.55); // 4-5练 + 偶尔球类
+  const tdee = Math.round(bmr * 1.55);
   const cutCalories = Math.round((tdee - 450) / 10) * 10;
   const proteinG = Math.round(w * 2.05);
   const fatG = Math.round(w * 0.85);
@@ -67,12 +67,11 @@ export function calcMetabolism(profile) {
   return { bmr: Math.round(bmr), tdee, cutCalories, proteinG, fatG, carbsG };
 }
 
-// 四捨五入到 2.5kg（杠铃实用配重）
 export function round25(val) {
   return Math.round(val / 2.5) * 2.5;
 }
 
-// 16 周周期化大纲（结合 1/10 寒假与 2/22 开学）
+// 16 周周期化大纲（结合 1/10 寒假居家与 2/22 开学返校）
 export const PERIOD_PHASES = [
   {
     id: 'base',
@@ -94,8 +93,8 @@ export const PERIOD_PHASES = [
     weeks: [4],
     color: '#38BDF8',
     defaultEnv: 'home',
-    intensityHint: 'RPE 6–7 · 减量30%，熟悉居家小器械',
-    focus: '放寒假切换至哑铃/壶铃/弹力带/单杠，让关节与神经充分恢复',
+    intensityHint: 'RPE 6–7 · 减量30%，适应10kg哑铃+弹力带节奏',
+    focus: '放寒假切换至 10kg×2 哑铃 + 弹力带 + 单腿/慢离心技巧，让关节充分恢复',
     volumeMultiplier: 0.72,
     intensityFactor: 0.88,
     repRangeNote: '每项减少 1 组，保留 2–3 次余力'
@@ -107,11 +106,11 @@ export const PERIOD_PHASES = [
     weeks: [5, 6, 7, 8],
     color: '#FF6B35',
     defaultEnv: 'home',
-    intensityHint: 'RPE 7.5–8.5 · 缩短组休，壶铃爆发与单腿平衡',
-    focus: '寒假居家高效减脂，高频引体突破 10–12 次，建立核心与后链耐力',
+    intensityHint: 'RPE 7.5–8.5 · 慢离心+停顿+缩短组休，拉高代谢消耗',
+    focus: '用单腿蹲/弹力带叠阻/高密度拉背保住肌肉与力量，寒假高效减脂',
     volumeMultiplier: 1.05,
     intensityFactor: 1.02,
-    repRangeNote: '强调控制离心与爆发向心，适当缩短组间休息'
+    repRangeNote: '居家强调3秒慢离心、底部停顿与高次数泵感'
   },
   {
     id: 'deload2',
@@ -124,7 +123,7 @@ export const PERIOD_PHASES = [
     focus: '保持动作频率与神经激活，为返校大重量强化期蓄力',
     volumeMultiplier: 0.72,
     intensityFactor: 0.88,
-    repRangeNote: '轻快爆发，绝不力竭'
+    repRangeNote: '轻快控制，绝不力竭'
   },
   {
     id: 'strength_power',
@@ -160,7 +159,7 @@ export function getPhaseForWeek(weekNum) {
 }
 
 // 每日模板（1=周一 ... 7=周日）
-// 每个动作均包含 gym（学校健身房）与 home（寒假居家：哑铃/壶铃/弹力带/单杠/瑜伽垫/户外）一对一无缝替换
+// 居家版 home 严格限定为：10kg×2 小哑铃 + 1 条弹力带 + 徒手/椅子/地面/户外（无壶铃、无单杠、无健腹轮）
 export const WEEKLY_TEMPLATE = [
   {
     dayOfWeek: 1,
@@ -169,9 +168,10 @@ export const WEEKLY_TEMPLATE = [
     title: '下肢力量 + 爆发力 A',
     subtitle: '深蹲主项 · 纵跳爆发 · 后链护航',
     type: 'strength',
+    muscleGroups: ['legs', 'core'],
     estMinutes: 75,
     tags: ['下肢力量', '爆发力', '核心'],
-    warmup: ['开合跳/跳绳 2分钟', '髋关节90/90灵活 两侧各10次', '徒手深蹲+停顿 2×8', '臀桥激活 2×12'],
+    warmup: ['开合跳/原地高抬腿 2分钟', '髋关节90/90灵活 两侧各10次', '徒手深蹲+停顿 2×8', '臀桥激活 2×12'],
     exercises: [
       {
         id: 'sq_main',
@@ -181,7 +181,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 150,
         rpe: '8',
         gym: { name: '杠铃高杠深蹲', equip: '杠铃', cue: '核心绷紧，膝盖对齐脚尖，离心2秒，底部爆发蹬起', weightRule: 'squat5x5' },
-        home: { name: '双哑铃/壶铃高脚杯暂停深蹲', equip: '哑铃/壶铃', cue: '底部停顿2秒补偿负荷不足，起身爆发，可加弹力带增阻', fixedNote: '最大可用重量' }
+        home: { name: '双哑铃底部停顿深蹲（10kg×2 + 3秒离心）', equip: '10kg×2哑铃', cue: '重量有限就靠质量取胜：下放3秒、底部停顿2秒不借力，再爆发站起；建议每组12–15次', fixedNote: '每组12-15次', homeReps: '12-15', homeWeight: 10 }
       },
       {
         id: 'jump_exp',
@@ -191,7 +191,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 90,
         rpe: '7',
         gym: { name: '跳箱 / 原地高纵跳', equip: '跳箱/平地', cue: '追求每次最高跳跃速度，轻盈落地缓冲，不追求喘', fixedNote: '自重爆发' },
-        home: { name: '原地纵跳 / 台阶爆发跳', equip: '徒手/台阶', cue: '摆臂发力充分伸髋，落地静音屈膝缓冲，组间休足', fixedNote: '自重爆发' }
+        home: { name: '原地纵跳 / 蹲跳爆发', equip: '徒手平地', cue: '摆臂充分伸髋跳至最高，落地静音屈膝缓冲，组间休足保持弹性', fixedNote: '自重爆发', homeReps: '6' }
       },
       {
         id: 'rdl_a',
@@ -201,7 +201,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 90,
         rpe: '8',
         gym: { name: '杠铃罗马尼亚硬拉 (RDL)', equip: '杠铃', cue: '屈髋后推，杠铃贴腿下放至大腿后侧拉紧，臀部发力回正', weightRule: 'rdl' },
-        home: { name: '双哑铃/壶铃罗马尼亚硬拉', equip: '哑铃/壶铃', cue: '保持背部平直，慢下3秒放大后链张力', fixedNote: '中等偏重' }
+        home: { name: '哑铃单腿罗马尼亚硬拉（支撑版）', equip: '10kg×2哑铃', cue: '单腿承重把10kg×2效率翻倍！保持骨盆水平、背直，后链拉伸到极致再回正', fixedNote: '每侧10-12次', homeReps: '10-12/侧', homeWeight: 10 }
       },
       {
         id: 'pullup_grease_1',
@@ -211,7 +211,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 75,
         rpe: '7',
         gym: { name: '引体向上（背部高频技术组）', equip: '单杠', cue: '不力竭！专注沉肩启动、胸口向杠靠拢，为周五冲击高次做神经铺垫', fixedNote: '自重' },
-        home: { name: '引体向上（居家高频技术组）', equip: '单杠', cue: '不力竭！全程控制不借力荡腿，慢下2秒', fixedNote: '自重' }
+        home: { name: '弹力带仰卧直臂下拉 / 站姿扩胸拉背', equip: '弹力带', cue: '无单杠居家保背高频组：双手拉紧弹力带置于面前，向两侧/向下强力收紧肩胛骨停顿2秒', fixedNote: '每组15-20次', homeReps: '15-20' }
       },
       {
         id: 'core_anti_ext',
@@ -221,7 +221,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 60,
         rpe: '8',
         gym: { name: '健腹轮跪姿滚动 / 死虫式负重', equip: '健腹轮/垫', cue: '骨盆微后倾，绝不塌腰，感受腹直肌抗伸展', fixedNote: '自重' },
-        home: { name: '瑜伽垫死虫式 / 壶铃平板拖移', equip: '瑜伽垫/壶铃', cue: '下背紧贴垫面，呼吸均匀慢控制', fixedNote: '自重/轻壶铃' }
+        home: { name: '哑铃负重死虫式 / RKC 强力平板支撑', equip: '地面+哑铃', cue: '双手举哑铃于胸前不动，下背死贴地面交替伸腿；极强核心抗伸展', fixedNote: '每侧10-12次', homeReps: '12/侧', homeWeight: 5 }
       }
     ]
   },
@@ -230,11 +230,12 @@ export const WEEKLY_TEMPLATE = [
     shortDay: '周二',
     code: 'UPPER-B',
     title: '上肢力量 + 背部强化 B',
-    subtitle: '卧推主项 · 引体突破 · 肩袖稳定',
+    subtitle: '卧推主项 · 背部拉量突破 · 肩袖稳定',
     type: 'strength',
+    muscleGroups: ['upper_push', 'back'],
     estMinutes: 75,
     tags: ['上肢推拉', '背部强化', '核心'],
-    warmup: ['弹力带肩部绕环 2×12', '弹力带面拉激活 2×15', '肩胛引体向上 2×8', '空杆卧推热身 2×10'],
+    warmup: ['弹力带肩部绕环 2×12', '弹力带面拉激活 2×15', '俯卧 Y-T-W 肩胛激活 2×8', '空杆/俯卧撑热身 2×10'],
     exercises: [
       {
         id: 'bp_main',
@@ -244,7 +245,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 150,
         rpe: '8',
         gym: { name: '杠铃平板卧推', equip: '杠铃', cue: '沉肩收肩胛，脚蹬地传递力量，触胸微停后爆发推起', weightRule: 'bench5x5' },
-        home: { name: '哑铃地板卧推 / 弹力带负重俯卧撑', equip: '哑铃/弹力带', cue: '用弹力带增加顶部阻力，或慢离心3秒+爆发推起', fixedNote: '最大可用重量' }
+        home: { name: '弹力带绕背负重俯卧撑（慢离心）', equip: '弹力带+徒手', cue: '弹力带绕过上背双手压紧，弥补10kg哑铃偏轻！下放3秒、底部停1秒爆发推起', fixedNote: '每组12-15次', homeReps: '12-15' }
       },
       {
         id: 'pu_main',
@@ -254,7 +255,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 120,
         rpe: '8.5',
         gym: { name: '正手宽距引体向上（主项突破）', equip: '单杠', cue: '背部力量强化核心！若后面力竭可补离心慢下3–4秒凑满总次数', fixedNote: '自重/后期负重' },
-        home: { name: '正手引体向上（主项突破）', equip: '单杠', cue: '若单组不到6次，用弹力带辅助完成标准全程，绝不半程借力', fixedNote: '自重/弹力带' }
+        home: { name: '双哑铃仰卧屈臂拉举（拉背+背阔拉伸）', equip: '10kg×2哑铃', cue: '无单杠核心练背替代：仰卧微屈肘向头后慢放至背阔强烈拉伸，用背部发力拉回胸上', fixedNote: '每组12-15次', homeReps: '12-15', homeWeight: 10 }
       },
       {
         id: 'row_heavy',
@@ -264,7 +265,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 90,
         rpe: '8',
         gym: { name: '杠铃俯身划船 / 胸托T杆划船', equip: '杠铃/器械', cue: '手肘贴近躯干向髋部拉，顶峰夹背停顿1秒', weightRule: 'row' },
-        home: { name: '单臂哑铃/壶铃支撑划船', equip: '哑铃/壶铃', cue: '微旋躯干拉至腰侧，充分拉伸背阔肌底部', fixedNote: '每侧重量' }
+        home: { name: '单臂哑铃支撑划船（顶部停顿2秒）', equip: '10kg哑铃', cue: '一手扶椅子稳定，另一手抓10kg拉至腰侧，顶峰死夹背停顿2秒、下放3秒压榨背阔', fixedNote: '每侧15-20次', homeReps: '15-20/侧', homeWeight: 10 }
       },
       {
         id: 'facepull',
@@ -274,7 +275,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 60,
         rpe: '7.5',
         gym: { name: '绳索面拉（肩后束+外旋）', equip: '龙门架', cue: '拉向额头两侧同时外旋大拇指指向后方，改善圆肩', fixedNote: '轻中重量' },
-        home: { name: '弹力带面拉 + YTW 上举', equip: '弹力带', cue: '保持颈部放松，用上背与肩袖发力拉满', fixedNote: '中等弹力带' }
+        home: { name: '弹力带面拉（脚踩或绕稳固椅背/柱子）', equip: '弹力带', cue: '拉向额头两侧并外旋双腕，大拇指朝后，顶峰停顿1秒', fixedNote: '每组15-20次', homeReps: '15-20' }
       },
       {
         id: 'carry_b',
@@ -284,7 +285,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 75,
         rpe: '8',
         gym: { name: '双哑铃/壶铃农夫行走', equip: '哑铃/壶铃', cue: '挺胸沉肩，核心锁死，强化握力与侧向稳定（直助引体！）', fixedNote: '双手大重量' },
-        home: { name: '单侧壶铃行李箱行走', equip: '壶铃/哑铃', cue: '每侧 20–30 米保持身体绝不歪斜，极强抗侧屈+握力', fixedNote: '单手较重' }
+        home: { name: '单侧哑铃侧平板 + 手提静态抗侧屈', equip: '10kg哑铃', cue: '单手持10kg哑铃直立原地高抬腿/小步行走45秒不歪斜，强化握力与核心抗侧屈', fixedNote: '每侧45秒', homeReps: '45s/侧', homeWeight: 10 }
       }
     ]
   },
@@ -295,6 +296,7 @@ export const WEEKLY_TEMPLATE = [
     title: '有氧心肺 / 灵活球类日',
     subtitle: 'Zone 2 慢跑 35分钟（或篮球/羽毛球抵扣）',
     type: 'cardio',
+    muscleGroups: ['cardio'],
     estMinutes: 45,
     tags: ['心肺重建', '减脂', '可灵活替换'],
     warmup: ['快走 3分钟', '脚踝绕环与提踵 2×15', '动态弓步压腿 两侧各8次'],
@@ -307,7 +309,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 0,
         rpe: '6',
         gym: { name: 'Zone 2 有氧慢跑（跑步机/操场）', equip: '操场/跑步机', cue: '心率控制在 135–152 bpm（能说完整句子），重建你的5km有氧引擎', fixedNote: '记录配速与时长' },
-        home: { name: '户外 Zone 2 慢跑 / 壶铃低冲击循环', equip: '户外/壶铃', cue: '心率135–152 bpm慢跑35–45分钟；若天气不好改为壶铃+跳绳有氧循环', fixedNote: '记录时长' }
+        home: { name: '户外 Zone 2 慢跑 / 室内原地低冲击燃脂操', equip: '户外/地面', cue: '心率135–152 bpm慢跑35–45分钟；若下雨改用开合跳+高抬腿+阴影拳击间歇30分钟', fixedNote: '记录时长' }
       },
       {
         id: 'mobility_c',
@@ -317,7 +319,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 30,
         rpe: '5',
         gym: { name: '胸椎旋转 + 髋屈肌拉伸', equip: '瑜伽垫', cue: '放松昨天上肢与周一深蹲后的紧绷区域', fixedNote: '拉伸放松' },
-        home: { name: '瑜伽垫全身流动拉伸', equip: '瑜伽垫', cue: '重点拉伸背阔肌、胸肌、髋屈肌与小腿', fixedNote: '拉伸放松' }
+        home: { name: '全身流动拉伸（重点胸背与髋屈肌）', equip: '地面', cue: '重点拉伸背阔肌、胸肌、髋屈肌与小腿', fixedNote: '拉伸放松' }
       }
     ]
   },
@@ -326,11 +328,12 @@ export const WEEKLY_TEMPLATE = [
     shortDay: '周四',
     code: 'LOWER-C',
     title: '下肢后链 + 敏捷爆发 C',
-    subtitle: '硬拉/壶铃摆荡 · 单腿力量 · 核心悬挂',
+    subtitle: '硬拉/臀推 · 单腿力量 · 核心',
     type: 'strength',
+    muscleGroups: ['legs', 'core'],
     estMinutes: 75,
     tags: ['后链力量', '单腿稳定', '敏捷冲刺'],
-    warmup: ['慢跑或高抬腿 2分钟', '单腿臀桥 两侧各10次', '侧向滑步 2×10m', '空杆/轻壶铃摆荡 2×10'],
+    warmup: ['慢跑或高抬腿 2分钟', '单腿臀桥 两侧各10次', '侧向滑步 2×10m', '徒手髋铰链热身 2×10'],
     exercises: [
       {
         id: 'dl_main',
@@ -340,7 +343,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 150,
         rpe: '8',
         gym: { name: '传统硬拉 / 六角杠硬拉', equip: '杠铃', cue: '拉直手臂、憋气锁住背阔肌（同时练背！），用腿蹬地启动', weightRule: 'deadlift' },
-        home: { name: '爆发壶铃摆荡（重磅）', equip: '壶铃', cue: '每组 15–20 次，纯髋部铰链爆发甩起，不靠手臂抬', fixedNote: '15-20次/组' }
+        home: { name: '弹力带 + 双哑铃宽距臀桥/铰链爆发', equip: '10kg×2哑铃+弹力带', cue: '弹力带踩脚下绕颈后（或双哑铃贴髋）做快速伸髋臀桥/硬拉，每组15次爆发发力', fixedNote: '每组15次', homeReps: '15', homeWeight: 10 }
       },
       {
         id: 'bss_c',
@@ -350,7 +353,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 90,
         rpe: '8',
         gym: { name: '保加利亚分腿蹲', equip: '哑铃/凳', cue: '前倾微加大臀部参与，打磨篮球/羽毛球急停所需的单腿力量', fixedNote: '双手持哑铃' },
-        home: { name: '保加利亚分腿蹲 / 反向箭步蹲', equip: '哑铃/沙发', cue: '后脚垫高，控制下落3秒，起身爆发稳定膝关节', fixedNote: '双手持哑铃/壶铃' }
+        home: { name: '保加利亚分腿蹲（后脚搭椅子/沙发）', equip: '10kg×2哑铃+椅子', cue: '10kg×2单腿练效果堪比大重量！下放3秒、最低点停1秒再蹬起', fixedNote: '每侧10-12次', homeReps: '10-12/侧', homeWeight: 10 }
       },
       {
         id: 'ham_c',
@@ -360,7 +363,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 75,
         rpe: '8',
         gym: { name: '俯卧/坐姿腿弯举', equip: '器械', cue: '充分屈膝收紧腘绳肌，预防冲刺与打球拉伤', fixedNote: '中等重量' },
-        home: { name: '弹力带腿弯举 / 瑜伽垫滑盘腿弯举', equip: '弹力带/垫', cue: '臀部保持抬起，脚跟匀速拉向臀部再慢放', fixedNote: '慢离心' }
+        home: { name: '单腿抬高臀桥 / 毛巾地面滑行腿弯举', equip: '徒手/毛巾地面', cue: '仰卧双脚踩毛巾在地板上把脚跟匀速拉向臀部再慢放，腘绳肌燃感极强', fixedNote: '每组12-15次', homeReps: '12-15' }
       },
       {
         id: 'sprint_c',
@@ -370,7 +373,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 90,
         rpe: '8',
         gym: { name: '操场加速冲刺 / 战绳冲刺 15s', equip: '操场/战绳', cue: '85%–90% 最大速度（保护脚踝不强行极限），体会运动员弹性', fixedNote: '高爆发' },
-        home: { name: '户外加速跑 / 波比高抬腿冲刺 20s', equip: '户外/垫', cue: '85%强度冲刺后走回完全恢复呼吸再做下一组', fixedNote: '高爆发' }
+        home: { name: '户外加速跑 / 波比跳高抬腿冲刺 20s', equip: '户外/徒手', cue: '85%强度冲刺后走回/休息恢复呼吸再做下一组', fixedNote: '高爆发', homeReps: '20s' }
       },
       {
         id: 'hkr_c',
@@ -380,7 +383,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 60,
         rpe: '8',
         gym: { name: '悬垂举腿（骨盆卷起）', equip: '单杠', cue: '别只抬腿！把尾骨卷向肚脐，同时增强抓握与核心', fixedNote: '自重' },
-        home: { name: '单杠悬垂举腿', equip: '单杠', cue: '控速不晃动，若力竭改为屈膝举腿完成', fixedNote: '自重' }
+        home: { name: '仰卧反向卷腹（抬臀卷骨盆）', equip: '地面', cue: '无单杠核心替代：手抓身后稳固家具或压地，将骨盆卷离地面慢放控制', fixedNote: '每组15次', homeReps: '15' }
       }
     ]
   },
@@ -389,8 +392,9 @@ export const WEEKLY_TEMPLATE = [
     shortDay: '周五',
     code: 'UPPER-D',
     title: '上肢综合 + 背部容量 D',
-    subtitle: '垂直推 · 拉背超级组 · 心肺收尾',
+    subtitle: '垂直推 · 背部容量超级组 · 心肺收尾',
     type: 'strength',
+    muscleGroups: ['upper_push', 'back'],
     estMinutes: 70,
     tags: ['肩膀推举', '背部容量', '代谢体能'],
     warmup: ['弹力带扩胸与肩外旋 2×15', '猫牛式胸椎活动 10次', '轻哑铃推举热身 2×10'],
@@ -403,7 +407,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 120,
         rpe: '8',
         gym: { name: '站姿杠铃推举 / 哑铃肩推', equip: '杠铃/哑铃', cue: '臀腹收紧不反弓腰椎，推至耳旁锁死肩胛上回旋', weightRule: 'ohp' },
-        home: { name: '单臂/双臂壶铃哑铃实力推', equip: '哑铃/壶铃', cue: '单臂推举可同时榨干核心抗侧屈稳定性', fixedNote: '中等偏重' }
+        home: { name: '站姿单臂/双臂哑铃实力推（10kg）', equip: '10kg×2哑铃', cue: '单臂推举可同时榨干核心抗侧屈稳定性，控制慢下2秒', fixedNote: '每组10-12次', homeReps: '10-12', homeWeight: 10 }
       },
       {
         id: 'lat_d',
@@ -413,7 +417,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 75,
         rpe: '8.5',
         gym: { name: '反手窄距高位下拉 / 辅助引体', equip: '龙门架/单杠', cue: '彻底挤压背阔肌下沿，顶峰停顿1秒，补足背部总容量', fixedNote: '控制离心' },
-        home: { name: '反手引体向上（加弹力带或离心）', equip: '单杠/弹力带', cue: '反手更容易调用二头与背阔下部，力竭后做慢下离心', fixedNote: '凑满目标次数' }
+        home: { name: '脚踩弹力带俯身划船（叠阻拉背）', equip: '弹力带', cue: '双脚踩宽调整阻力！手肘贴肋拉向髋部，顶峰挤压背阔停顿2秒，做满容量', fixedNote: '每组15-20次', homeReps: '15-20' }
       },
       {
         id: 'inc_push',
@@ -423,7 +427,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 75,
         rpe: '8',
         gym: { name: '上斜哑铃卧推', equip: '哑铃/上斜凳', cue: '30度角度雕塑上胸与前束衔接，打造立体运动员胸肩线条', fixedNote: '中等重量' },
-        home: { name: '击掌/爆发俯卧撑 或 垫高脚俯卧撑', equip: '徒手/垫', cue: '强调上半身爆发推离地面，若累了转为标准慢控俯卧撑', fixedNote: '自重爆发' }
+        home: { name: '垫高脚上斜俯卧撑 / 爆发推起俯卧撑', equip: '椅子+徒手', cue: '脚垫椅子上专门雕塑上胸与前束，或平地爆发推起离地', fixedNote: '每组12-15次', homeReps: '12-15' }
       },
       {
         id: 'rear_d',
@@ -433,7 +437,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 60,
         rpe: '8',
         gym: { name: '坐姿绳索划船（宽握拉向胸口）', equip: '龙门架', cue: '专门攻击斜方肌中下部与菱形肌，让背部立体感暴涨', fixedNote: '轻中重量' },
-        home: { name: '弹力带高拉 / 俯身哑铃反向飞鸟', equip: '弹力带/哑铃', cue: '肩胛主动向脊柱夹紧，不要耸肩代偿', fixedNote: '高次数泵感' }
+        home: { name: '俯身哑铃反向飞鸟 + 弹力带扩胸', equip: '哑铃/弹力带', cue: '轻重量高控制！肩胛主动向脊柱夹紧，不要耸肩代偿，打造立体上背', fixedNote: '每组15-20次', homeReps: '15-20', homeWeight: 5 }
       },
       {
         id: 'finisher_d',
@@ -443,7 +447,7 @@ export const WEEKLY_TEMPLATE = [
         restSec: 20,
         rpe: '8.5',
         gym: { name: 'EMOM/Tabata 体能收尾（壶铃摆荡/划船机）', equip: '壶铃/划船机', cue: '4轮高强度收尾拉升燃脂后燃效应，总计仅4分钟', fixedNote: '高燃脂' },
-        home: { name: '4轮体能收尾（登山跑 + 壶铃摆荡）', equip: '瑜伽垫/壶铃', cue: '前20秒壶铃摆荡+后20秒快速登山跑，休20秒循环4轮', fixedNote: '高燃脂' }
+        home: { name: '4轮燃脂收尾（登山跑 + 哑铃火箭推）', equip: '10kg哑铃+地面', cue: '前20秒快速登山跑 + 后20秒轻快哑铃深蹲推举，休20秒循环4轮', fixedNote: '高燃脂', homeReps: '40s/20s' }
       }
     ]
   },
@@ -454,6 +458,7 @@ export const WEEKLY_TEMPLATE = [
     title: '弹性运动 / 专项体能 E',
     subtitle: '打篮球 / 羽毛球 / 间歇跑（随心切换）',
     type: 'cardio',
+    muscleGroups: ['cardio'],
     estMinutes: 60,
     tags: ['球类友好', '间歇跑', '减脂'],
     warmup: ['关节活动 5分钟', '动态拉伸与轻跳 3分钟'],
@@ -477,6 +482,7 @@ export const WEEKLY_TEMPLATE = [
     title: '完全休息 & 周复盘',
     subtitle: '测体重腰围 · 拍体态对比照 · 规划下周',
     type: 'rest',
+    muscleGroups: [],
     estMinutes: 15,
     tags: ['恢复', '体态拍照', '数据复盘'],
     warmup: [],
@@ -489,15 +495,16 @@ export const WEEKLY_TEMPLATE = [
         restSec: 0,
         rpe: '3',
         gym: { name: '主动散步 30分钟 + 泡沫轴全身放松', equip: '户外/泡沫轴', cue: '空腹记录晨起体重、腰围，去“体态”页上传本周对比照', fixedNote: '恢复日' },
-        home: { name: '主动散步 30分钟 + 瑜伽垫拉伸', equip: '户外/瑜伽垫', cue: '空腹记录晨起体重、腰围，去“体态”页上传本周对比照', fixedNote: '恢复日' }
+        home: { name: '主动散步 30分钟 + 地面全身拉伸', equip: '户外/地面', cue: '空腹记录晨起体重、腰围，去“体态”页上传本周对比照', fixedNote: '恢复日' }
       }
     ]
   }
 ];
 
-// 根据基准成绩和当前周期系数计算建议重量
 export function getSuggestedWeight(exObj, profile, weekNum) {
-  if (!exObj || !exObj.weightRule) return null;
+  if (!exObj) return null;
+  if (exObj.homeWeight !== undefined) return exObj.homeWeight;
+  if (!exObj.weightRule) return null;
   const phase = getPhaseForWeek(weekNum);
   const b = profile.benchmarks || DEFAULT_PROFILE.benchmarks;
   const f = phase.intensityFactor || 1.0;
@@ -505,7 +512,6 @@ export function getSuggestedWeight(exObj, profile, weekNum) {
   let base = 0;
   switch (exObj.weightRule) {
     case 'squat5x5':
-      // 第1周从92%基准起，随阶段递增
       base = (b.squat5x5 || 110) * (weekNum === 1 ? 0.92 : weekNum === 2 ? 0.96 : weekNum === 3 ? 1.0 : f);
       break;
     case 'bench5x5':
@@ -529,7 +535,44 @@ export function getSuggestedWeight(exObj, profile, weekNum) {
   return round25(Math.max(20, base));
 }
 
-// 额外运动预设（打篮球、羽毛球等灵活抵扣）
+// 为任意周期周次生成预览课表（不修改 state）
+export function buildWeekSchedulePreview(weekNum, env, profile) {
+  const phase = getPhaseForWeek(weekNum);
+  const targetEnv = env || phase.defaultEnv;
+  const wkStart = addDays(profile.planStartDate, (weekNum - 1) * 7);
+  const days = WEEKLY_TEMPLATE.map(tpl => {
+    const exercises = tpl.exercises.map(ex => {
+      const spec = ex[targetEnv];
+      let sets = ex.sets;
+      if (phase.volumeMultiplier < 0.8 && sets >= 3) sets -= 1;
+      const weight = getSuggestedWeight(spec, profile, weekNum);
+      const reps = targetEnv === 'home' && spec.homeReps ? spec.homeReps : ex.reps;
+      return {
+        id: ex.id,
+        category: ex.category,
+        name: spec.name,
+        equip: spec.equip,
+        sets,
+        reps,
+        weight,
+        rpe: ex.rpe,
+        cue: spec.cue
+      };
+    });
+    return {
+      dayOfWeek: tpl.dayOfWeek,
+      shortDay: tpl.shortDay,
+      date: addDays(wkStart, tpl.dayOfWeek - 1),
+      code: tpl.code,
+      title: tpl.title,
+      type: tpl.type,
+      estMinutes: tpl.estMinutes,
+      exercises
+    };
+  });
+  return { weekNum, phase, env: targetEnv, wkStart, wkEnd: addDays(wkStart, 6), days };
+}
+
 export const EXTRA_SPORT_PRESETS = [
   { id: 'basketball', name: '篮球', icon: '🏀', kcalPerHour: 520, lowerImpact: true, tip: '急停跳投对下肢神经消耗较大，若超过60分钟，建议将明日高强度深蹲/硬拉减量1组或调至RPE 7。' },
   { id: 'badminton', name: '羽毛球', icon: '🏸', kcalPerHour: 450, lowerImpact: true, tip: '步伐与挥拍兼顾心肺和肩袖，可完全抵扣本周一次 Zone 2 有氧。' },
@@ -538,7 +581,6 @@ export const EXTRA_SPORT_PRESETS = [
   { id: 'walk', name: '快走/骑行恢复', icon: '🚶', kcalPerHour: 260, lowerImpact: false, tip: '完美的主动恢复方式，有助于增加非运动消耗（NEAT）。' }
 ];
 
-// 食堂 & 外卖快捷估算库（点一下即记录，告别繁琐称重）
 export const QUICK_FOOD_LIBRARY = [
   { id: 'canteen_1', name: '食堂两荤一素 + 1碗米饭', meal: 'lunch', kcal: 680, p: 36, c: 78, f: 22 },
   { id: 'canteen_2', name: '食堂一荤两素 + 半碗米饭', meal: 'dinner', kcal: 480, p: 26, c: 48, f: 18 },
@@ -554,7 +596,6 @@ export const QUICK_FOOD_LIBRARY = [
   { id: 'corn', name: '玉米 1根 / 红薯 1个', meal: 'snack', kcal: 160, p: 4, c: 35, f: 1 }
 ];
 
-// 根据日期判断当前环境模式（支持手动覆写）
 export function resolveEnvForDate(dateStr, profile) {
   if (profile.manualModeOverride === 'gym' || profile.manualModeOverride === 'home') {
     return { env: profile.manualModeOverride, isOverride: true, reason: '手动切换' };
@@ -566,7 +607,6 @@ export function resolveEnvForDate(dateStr, profile) {
   return { env: 'gym', isOverride: false, reason: '学校健身房日程' };
 }
 
-// 计算某日期在 16 周周期中属于第几周（1..16；早于开始日期返回0表示准备期，超过16返回16+）
 export function getCycleWeekForDate(dateStr, profile) {
   const start = new Date(profile.planStartDate + 'T00:00:00');
   const target = new Date((dateStr || getTodayStr()) + 'T00:00:00');
@@ -596,7 +636,7 @@ export function addDays(dateStr, days) {
 export function getWeekdayMon1(dateStr) {
   const d = new Date((dateStr || getTodayStr()) + 'T00:00:00');
   const day = d.getDay();
-  return day === 0 ? 7 : day; // 1=Mon ... 7=Sun
+  return day === 0 ? 7 : day;
 }
 
 export function formatShortDate(dateStr) {

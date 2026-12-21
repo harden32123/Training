@@ -6,6 +6,7 @@ import {
   QUICK_FOOD_LIBRARY,
   getPhaseForWeek,
   getSuggestedWeight,
+  buildWeekSchedulePreview,
   resolveEnvForDate,
   getCycleWeekForDate,
   getTodayStr,
@@ -19,6 +20,8 @@ import {
   loadState,
   saveState,
   createInitialState,
+  getSavedApiKey,
+  setSavedApiKey,
   listPhotos,
   addPhoto,
   deletePhoto,
@@ -26,6 +29,12 @@ import {
   exportJSON,
   exportWorkoutsCSV
 } from './storage.js';
+import {
+  FATIGUE_OPTIONS,
+  TIME_OPTIONS,
+  recommendTodayLocal,
+  requestDeepSeekPlan
+} from './ai.js';
 import { unlockAudio, playCountdownTick, playRestComplete, playCheckSound } from './audio.js';
 import { renderLineChartSVG, renderBarChartSVG } from './charts.js';
 
@@ -39,6 +48,19 @@ let photoAngleFilter = 'all';
 let compareLeftId = null;
 let compareRightId = null;
 let sliderPct = 50;
+
+// 周期预览状态
+let previewWeekNum = null;
+let previewEnvOverride = null; // null | 'gym' | 'home'
+
+// 智能编排状态快检
+let smartFatigue = ['fresh'];
+let smartTimeBudget = '60';
+let smartHasSportToday = false;
+let smartUserNote = '';
+let smartRecommendation = null;
+let smartLoading = false;
+let smartError = '';
 
 // 悬浮倒计时器状态
 const timer = {
@@ -165,16 +187,17 @@ function ensureWorkoutDraft(dayOfWeek, env, weekNum) {
   const phase = getPhaseForWeek(weekNum);
   const exercises = tpl.exercises.map(ex => {
     const spec = ex[env];
-    // 减载周减少1组（至少1组）
     let setCount = ex.sets;
     if (phase.volumeMultiplier < 0.8 && setCount >= 3) setCount -= 1;
     const suggested = getSuggestedWeight(spec, state.profile, weekNum);
-    // 若有历史同动作记录，优先参考最近一次完成重量
     const lastWeight = findLastLoggedWeight(ex.id, env);
-    const initWeight = suggested ?? lastWeight ?? '';
+    const initWeight = (env === 'home' && spec.homeWeight !== undefined)
+      ? spec.homeWeight
+      : (suggested ?? lastWeight ?? '');
+    const initReps = (env === 'home' && spec.homeReps) ? spec.homeReps : ex.reps;
     const sets = Array.from({ length: setCount }, () => ({
       weight: initWeight,
-      reps: ex.reps,
+      reps: initReps,
       rpe: ex.rpe,
       done: false
     }));
@@ -393,6 +416,59 @@ function renderTodayView() {
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-head" style="margin-bottom:8px">
+        <div>
+          <span class="card-kicker purple">双层智能编排 · 本地 + DeepSeek AI</span>
+          <h3 class="card-title">今天状态快检（动态重排不乱大周期）</h3>
+        </div>
+        ${getSavedApiKey() ? `<span class="badge accent">AI 已配置</span>` : `<span class="badge">离线引擎</span>`}
+      </div>
+      <div class="dim" style="margin-bottom:6px">疲劳部位（可多选，选疲劳后自动互换至未疲劳肌群）：</div>
+      <div class="preset-row" style="margin-bottom:10px">
+        ${FATIGUE_OPTIONS.map(o => `<button class="chip ${smartFatigue.includes(o.id) ? 'active' : ''}" type="button" data-smart-fat="${o.id}">${o.icon} ${o.label}</button>`).join('')}
+      </div>
+      <div class="dim" style="margin-bottom:6px">今天可用时间：</div>
+      <div class="preset-row" style="margin-bottom:10px">
+        ${TIME_OPTIONS.map(o => `<button class="chip ${smartTimeBudget === o.id ? 'active' : ''}" type="button" data-smart-time="${o.id}">${o.label}</button>`).join('')}
+        <button class="chip ${smartHasSportToday ? 'active' : ''}" type="button" id="btn-smart-sport">🏀 今天有球局</button>
+      </div>
+      <div class="field" style="margin-bottom:10px">
+        <input class="input" id="smart-user-note" type="text" placeholder="可选：给 DeepSeek 补充状态，如“右小腿紧，想重点练背”" value="${esc(smartUserNote)}">
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-secondary sm" type="button" id="btn-run-local-smart">⚡ 本地智能推荐</button>
+        <button class="btn btn-primary sm" type="button" id="btn-run-ai-smart" ${smartLoading ? 'disabled' : ''}>
+          ${smartLoading ? 'AI 思考编排中…' : '🤖 DeepSeek AI 编排'}
+        </button>
+      </div>
+      ${smartError ? `<div class="alert-banner" style="margin-top:10px">${esc(smartError)}</div>` : ''}
+      ${smartRecommendation ? `
+        <div class="smart-result-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
+            <strong style="font-size:14px">${esc(smartRecommendation.title)}</strong>
+            <span class="badge ${smartRecommendation.source === 'deepseek' ? 'purple' : 'accent'}">
+              ${smartRecommendation.source === 'deepseek' ? 'DeepSeek AI' : '本地引擎'}
+            </span>
+          </div>
+          <div class="dim" style="margin-bottom:6px">${esc(smartRecommendation.subtitle)} · 约 ${smartRecommendation.estMinutes} 分钟</div>
+          <div class="smart-reason">${esc(smartRecommendation.coachReason)}</div>
+          <div class="smart-ex-list">
+            ${smartRecommendation.exercises.map(ex => `
+              <div class="smart-ex-item">
+                <span>${esc(ex.name)}</span>
+                <span class="tabular dim">${ex.sets}×${esc(ex.reps)}${ex.weight ? ` · ${esc(ex.weight)}kg` : ''} · RPE ${esc(ex.rpe)}</span>
+              </div>
+            `).join('')}
+          </div>
+          <div class="btn-row" style="margin-top:10px">
+            <button class="btn btn-primary sm" type="button" id="btn-adopt-smart">✓ 采纳并开始训练</button>
+            <button class="btn btn-ghost sm" type="button" id="btn-clear-smart" style="flex:0 0 auto">收起</button>
+          </div>
+        </div>
+      ` : ''}
+    </div>
+
     ${recentSport ? `
       <div class="alert-banner">
         <span style="font-size:18px;line-height:1">${recentSport.icon || '🏀'}</span>
@@ -491,6 +567,134 @@ function renderTodayView() {
     switchTab('workout');
   });
   $('#btn-open-extra-sport')?.addEventListener('click', openExtraSportModal);
+
+  // 智能状态快检交互
+  $$('[data-smart-fat]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.smartFat;
+      if (id === 'fresh') {
+        smartFatigue = ['fresh'];
+      } else {
+        smartFatigue = smartFatigue.filter(x => x !== 'fresh');
+        if (smartFatigue.includes(id)) {
+          smartFatigue = smartFatigue.filter(x => x !== id);
+        } else {
+          smartFatigue.push(id);
+        }
+        if (!smartFatigue.length) smartFatigue = ['fresh'];
+      }
+      smartError = '';
+      renderTodayView();
+    });
+  });
+
+  $$('[data-smart-time]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      smartTimeBudget = btn.dataset.smartTime;
+      renderTodayView();
+    });
+  });
+
+  $('#btn-smart-sport')?.addEventListener('click', () => {
+    smartHasSportToday = !smartHasSportToday;
+    renderTodayView();
+  });
+
+  $('#smart-user-note')?.addEventListener('input', (e) => {
+    smartUserNote = e.target.value;
+  });
+
+  $('#btn-run-local-smart')?.addEventListener('click', () => {
+    smartError = '';
+    smartRecommendation = recommendTodayLocal({
+      state,
+      todayStr: today,
+      weekNum: cycle.week,
+      env: envInfo.env,
+      fatigue: smartFatigue,
+      timeBudget: smartTimeBudget,
+      hasSportToday: smartHasSportToday
+    });
+    renderTodayView();
+    showToast('已生成本地智能排课建议');
+  });
+
+  $('#btn-run-ai-smart')?.addEventListener('click', async () => {
+    const apiKey = getSavedApiKey();
+    if (!apiKey) {
+      smartError = '尚未填写 DeepSeek API Key，请点右上角 ⚙ 设置填写（仅保存在本机浏览器）。';
+      renderTodayView();
+      return;
+    }
+    smartLoading = true;
+    smartError = '';
+    renderTodayView();
+    try {
+      const aiCfg = state.profile.aiConfig || DEFAULT_PROFILE.aiConfig;
+      smartRecommendation = await requestDeepSeekPlan({
+        apiKey,
+        baseUrl: aiCfg.baseUrl,
+        model: aiCfg.model,
+        state,
+        todayStr: today,
+        weekNum: cycle.week,
+        env: envInfo.env,
+        fatigue: smartFatigue,
+        timeBudget: smartTimeBudget,
+        hasSportToday: smartHasSportToday,
+        userNote: smartUserNote.trim()
+      });
+      showToast('DeepSeek AI 编排完成！');
+    } catch (err) {
+      smartError = err?.message || 'AI 调用失败，可先使用「本地智能推荐」。';
+    } finally {
+      smartLoading = false;
+      renderTodayView();
+    }
+  });
+
+  $('#btn-adopt-smart')?.addEventListener('click', () => {
+    if (!smartRecommendation) return;
+    const rec = smartRecommendation;
+    selectedDayOfWeek = rec.dayOfWeek || dow;
+    state.activeDraft = {
+      date: today,
+      dayOfWeek: selectedDayOfWeek,
+      week: cycle.week,
+      phaseId: phase.id,
+      env: envInfo.env,
+      code: rec.code || 'UPPER-B',
+      title: rec.title,
+      subtitle: rec.subtitle,
+      startedAt: Date.now(),
+      note: rec.source === 'deepseek' ? '[DeepSeek AI 编排] ' : '[本地智能调度] ',
+      exercises: rec.exercises.map(ex => ({
+        id: ex.id,
+        category: ex.category,
+        name: ex.name,
+        equip: ex.equip,
+        cue: ex.cue,
+        restSec: ex.restSec,
+        fixedNote: ex.fixedNote || '',
+        sets: Array.from({ length: ex.sets }, () => ({
+          weight: ex.weight ?? '',
+          reps: ex.reps,
+          rpe: ex.rpe,
+          done: false
+        }))
+      }))
+    };
+    persist();
+    showToast(`已采纳：${rec.title}`);
+    switchTab('workout');
+  });
+
+  $('#btn-clear-smart')?.addEventListener('click', () => {
+    smartRecommendation = null;
+    smartError = '';
+    renderTodayView();
+  });
+
   $$('[data-del-sport]').forEach(btn => {
     btn.addEventListener('click', () => {
       state.extraSports = state.extraSports.filter(s => s.id !== btn.dataset.delSport);
@@ -722,20 +926,22 @@ function renderWorkoutView() {
 // ==========================================
 function renderPlanView() {
   const { cycle } = getTodayContext();
+  if (!previewWeekNum) previewWeekNum = cycle.week;
   const weeks = Array.from({ length: 16 }, (_, i) => i + 1);
   const recentWorkouts = [...state.workouts].reverse().slice(0, 20);
+  const preview = buildWeekSchedulePreview(previewWeekNum, previewEnvOverride, state.profile);
 
   $('#view-plan').innerHTML = `
     <div class="card">
       <div class="card-head">
         <div>
           <span class="card-kicker">16-Week Macrocycle</span>
-          <h2 class="card-title" style="font-size:17px">寒暑假衔接 · 综合运动表现周期表</h2>
+          <h2 class="card-title" style="font-size:17px">点击任意周查看该周完整训练内容</h2>
         </div>
-        <span class="badge accent">第 ${cycle.week} 周</span>
+        <span class="badge accent">当前 W${cycle.week}</span>
       </div>
       <div class="muted" style="margin-bottom:10px">
-        开始：${state.profile.planStartDate} · 寒假居家：<b>${formatShortDate(state.profile.winterBreakStart)}</b> – <b>${formatShortDate(state.profile.winterBreakEnd)}</b>
+        开始：${state.profile.planStartDate} · 寒假居家：<b>${formatShortDate(state.profile.winterBreakStart)}</b> – <b>${formatShortDate(state.profile.winterBreakEnd)}</b>（10kg×2哑铃+弹力带）
       </div>
       <div class="week-grid">
         ${weeks.map(wkNum => {
@@ -743,15 +949,59 @@ function renderPlanView() {
           const isDeload = ph.id.startsWith('deload');
           const isHome = ph.defaultEnv === 'home';
           const isCur = wkNum === cycle.week;
+          const isSel = wkNum === previewWeekNum;
           const wkStart = addDays(state.profile.planStartDate, (wkNum - 1) * 7);
           return `
-            <div class="week-cell ${isHome ? 'is-home' : ''} ${isDeload ? 'is-deload' : ''} ${isCur ? 'is-current' : ''}">
+            <button type="button" data-preview-week="${wkNum}" class="week-cell ${isHome ? 'is-home' : ''} ${isDeload ? 'is-deload' : ''} ${isCur ? 'is-current' : ''} ${isSel ? 'is-selected' : ''}">
               <div class="wk-num" style="color:${ph.color}">W${wkNum}</div>
               <div class="wk-env">${isHome ? '🏠 居家' : '🏋️ 健身房'}</div>
               <div class="dim" style="font-size:9.5px">${formatShortDate(wkStart)}</div>
-            </div>
+            </button>
           `;
         }).join('')}
+      </div>
+    </div>
+
+    <div class="card" id="week-preview-card">
+      <div class="card-head" style="margin-bottom:6px">
+        <div>
+          <span class="card-kicker" style="color:${preview.phase.color}">
+            第 ${preview.weekNum} 周预览 · ${formatShortDate(preview.wkStart)} – ${formatShortDate(preview.wkEnd)}
+          </span>
+          <h3 class="card-title">${esc(preview.phase.name)}</h3>
+        </div>
+      </div>
+      <div class="muted" style="margin-bottom:8px">${esc(preview.phase.focus)}</div>
+      <div class="dim" style="margin-bottom:10px">${esc(preview.phase.intensityHint)}</div>
+      <div class="seg-control" style="margin-bottom:10px">
+        <button class="seg-btn ${preview.env === 'gym' ? 'active' : ''}" type="button" data-preview-env="gym">🏋️ 健身房版</button>
+        <button class="seg-btn ${preview.env === 'home' ? 'active' : ''}" type="button" data-preview-env="home">🏠 居家版 (10kg×2+弹力带)</button>
+      </div>
+      <div class="preview-days-list">
+        ${preview.days.map(d => `
+          <details class="preview-day-box" ${d.dayOfWeek === 1 ? 'open' : ''}>
+            <summary>
+              <span class="preview-day-title">
+                <strong>${d.shortDay}</strong> · ${esc(d.title)}
+              </span>
+              <span class="dim tabular">${formatShortDate(d.date)} · ${d.exercises.length}项</span>
+            </summary>
+            <div class="preview-ex-list">
+              ${d.exercises.map(ex => `
+                <div class="preview-ex-row">
+                  <div style="min-width:0">
+                    <div style="font-size:12.5px;font-weight:700">${esc(ex.name)}</div>
+                    <div class="dim">${esc(ex.equip)}${ex.category === 'back_priority' ? ' · 背部重点' : ''}</div>
+                  </div>
+                  <div class="tabular" style="text-align:right;flex-shrink:0">
+                    <div style="font-size:12px;font-weight:700;color:var(--accent)">${ex.sets} × ${esc(ex.reps)}</div>
+                    <div class="dim">${ex.weight ? `${ex.weight}kg · ` : ''}RPE ${esc(ex.rpe)}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        `).join('')}
       </div>
     </div>
 
@@ -793,6 +1043,21 @@ function renderPlanView() {
       `).join('')}
     </div>
   `;
+
+  $$('[data-preview-week]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      previewWeekNum = Number(btn.dataset.previewWeek);
+      previewEnvOverride = null; // 切换周时默认显示该周对应的预设场地
+      renderPlanView();
+    });
+  });
+
+  $$('[data-preview-env]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      previewEnvOverride = btn.dataset.previewEnv;
+      renderPlanView();
+    });
+  });
 
   $('#btn-export-csv-inline')?.addEventListener('click', () => {
     exportWorkoutsCSV(state);
@@ -1440,6 +1705,25 @@ function openSettingsModal() {
       <button class="btn btn-secondary full sm" type="button" id="btn-test-beep" style="margin-top:8px">🔊 试听倒计时结束提示音</button>
     </div>
 
+    <div class="card" style="padding:12px">
+      <div class="card-kicker purple" style="margin-bottom:6px">DeepSeek AI 教练（可选，Key 仅存本机）</div>
+      <div class="field" style="margin-bottom:8px">
+        <label>DeepSeek API Key（不上传 GitHub，不随备份导出）</label>
+        <input class="input" id="set-ai-key" type="password" placeholder="sk-..." value="${esc(getSavedApiKey())}">
+      </div>
+      <div class="form-grid-2">
+        <div class="field">
+          <label>API Base URL</label>
+          <input class="input" id="set-ai-base" type="text" value="${esc((p.aiConfig && p.aiConfig.baseUrl) || 'https://api.deepseek.com')}">
+        </div>
+        <div class="field">
+          <label>模型名</label>
+          <input class="input" id="set-ai-model" type="text" value="${esc((p.aiConfig && p.aiConfig.model) || 'deepseek-chat')}">
+        </div>
+      </div>
+      <div class="dim" style="margin-top:6px">填写后即可在「今日」用自然语言描述状态让 AI 动态排课；留空仍可使用离线本地智能调度。</div>
+    </div>
+
     <button class="btn btn-primary full" type="button" id="btn-save-settings">保存全部设置</button>
 
     <div class="card" style="padding:12px">
@@ -1477,6 +1761,10 @@ function openSettingsModal() {
       p.settings.soundEnabled = body.querySelector('#set-sound').checked;
       p.settings.autoStartTimer = body.querySelector('#set-autotimer').checked;
       p.settings.vibrateEnabled = body.querySelector('#set-vibrate').checked;
+      if (!p.aiConfig) p.aiConfig = { ...DEFAULT_PROFILE.aiConfig };
+      p.aiConfig.baseUrl = body.querySelector('#set-ai-base').value.trim() || 'https://api.deepseek.com';
+      p.aiConfig.model = body.querySelector('#set-ai-model').value.trim() || 'deepseek-chat';
+      setSavedApiKey(body.querySelector('#set-ai-key').value);
       state.activeDraft = null;
       persist();
       applyTheme(p.settings.theme);
