@@ -30,7 +30,7 @@ export function createInitialState() {
   const today = getTodayStr();
   return {
     version: 1,
-    profile: structuredClone(DEFAULT_PROFILE),
+    profile: JSON.parse(JSON.stringify(DEFAULT_PROFILE)),
     // 训练记录：数组，每次完成或暂存的训练课
     // { id, date, week, phaseId, env, code, title, durationMin, note, exercises: [{ id, name, sets: [{ weight, reps, rpe, done }] }], totalVolume, completedAt }
     workouts: [],

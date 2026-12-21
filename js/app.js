@@ -1818,46 +1818,65 @@ function openSettingsModal() {
 // ==========================================
 // 启动入口
 // ==========================================
-async function init() {
-  // 底部导航
-  $$('.nav-item').forEach(btn => {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  });
-
-  // 顶部栏
-  applyTheme(state.profile.settings.theme);
-  $('#btn-env-pill').addEventListener('click', toggleEnvMode);
-  $('#btn-theme-toggle').addEventListener('click', toggleThemeQuick);
-  $('#btn-open-settings').addEventListener('click', openSettingsModal);
-
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-      if (state.profile.settings.theme === 'system') applyTheme('system');
+function init() {
+  try {
+    // 底部导航
+    $$('.nav-item').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
+
+    // 顶部栏
+    applyTheme(state.profile.settings.theme);
+    $('#btn-env-pill').addEventListener('click', toggleEnvMode);
+    $('#btn-theme-toggle').addEventListener('click', toggleThemeQuick);
+    $('#btn-open-settings').addEventListener('click', openSettingsModal);
+
+    if (window.matchMedia) {
+      const mql = window.matchMedia('(prefers-color-scheme: light)');
+      const onThemeChange = () => {
+        if (state.profile.settings.theme === 'system') applyTheme('system');
+      };
+      if (mql.addEventListener) mql.addEventListener('change', onThemeChange);
+      else if (mql.addListener) mql.addListener(onThemeChange);
+    }
+
+    // 弹窗关闭
+    $('#modal-close').addEventListener('click', closeModal);
+    $('#modal-backdrop').addEventListener('click', (e) => {
+      if (e.target.id === 'modal-backdrop') closeModal();
+    });
+
+    // 悬浮倒计时器按钮
+    $('#btn-timer-toggle').addEventListener('click', toggleTimerPause);
+    $('#btn-timer-close').addEventListener('click', stopAndHideTimer);
+    $$('[data-timer-adj]').forEach(btn => {
+      btn.addEventListener('click', () => adjustTimer(Number(btn.dataset.timerAdj)));
+    });
+
+    // 立即首屏渲染，绝不被 IndexedDB 阻塞在“加载中…”
+    renderCurrentView();
+
+    // 后台异步加载本地体态照
+    listPhotos()
+      .then((items) => {
+        photos = items;
+        if (currentTab === 'body') renderBodyView();
+      })
+      .catch(() => {});
+
+    // 注册 PWA Service Worker
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  } catch (err) {
+    console.error('Init error:', err);
+    const sub = $('#header-subtitle');
+    if (sub) sub.textContent = '启动异常，请刷新重试';
+    const todayEl = $('#view-today');
+    if (todayEl) {
+      todayEl.innerHTML = `<div class="card"><h3 class="card-title">页面启动出错</h3><p class="muted">${esc(err?.message || String(err))}</p><p class="dim">建议用系统自带 Safari / Chrome 浏览器打开，并清理缓存后重试。</p></div>`;
+    }
   }
-
-  // 弹窗关闭
-  $('#modal-close').addEventListener('click', closeModal);
-  $('#modal-backdrop').addEventListener('click', (e) => {
-    if (e.target.id === 'modal-backdrop') closeModal();
-  });
-
-  // 悬浮倒计时器按钮
-  $('#btn-timer-toggle').addEventListener('click', toggleTimerPause);
-  $('#btn-timer-close').addEventListener('click', stopAndHideTimer);
-  $$('[data-timer-adj]').forEach(btn => {
-    btn.addEventListener('click', () => adjustTimer(Number(btn.dataset.timerAdj)));
-  });
-
-  // 加载本地体态照
-  photos = await listPhotos();
-
-  // 注册 PWA Service Worker
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-
-  renderCurrentView();
 }
 
 init();
