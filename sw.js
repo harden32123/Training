@@ -1,4 +1,4 @@
-const CACHE_NAME = 'apex-athlete-v2';
+const CACHE_NAME = 'apex-athlete-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const ASSETS = [
   './js/storage.js',
   './js/audio.js',
   './js/charts.js',
+  './js/ai.js',
   './js/app.js',
   './icons/icon.svg',
   './icons/icon-192.png',
