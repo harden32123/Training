@@ -33,7 +33,8 @@ import {
   FATIGUE_OPTIONS,
   TIME_OPTIONS,
   recommendTodayLocal,
-  requestDeepSeekPlan
+  requestDeepSeekPlan,
+  requestDeepSeekModifyWorkout
 } from './ai.js';
 import { unlockAudio, playCountdownTick, playRestComplete, playCheckSound } from './audio.js';
 import { renderLineChartSVG, renderBarChartSVG } from './charts.js';
@@ -61,11 +62,15 @@ let smartUserNote = '';
 let smartRecommendation = null;
 let smartLoading = false;
 let smartError = '';
+let smartTweakText = '';
+let smartTweaking = false;
 
-// 悬浮倒计时器状态
+// 悬浮倒计时器状态（基于绝对时间戳 endTime，熄屏/切后台/重开仍精准倒计时）
 const timer = {
   totalSec: 90,
   remainSec: 90,
+  endTime: null,
+  lastTickPlayed: null,
   running: false,
   intervalId: null,
   visible: false
@@ -171,19 +176,99 @@ function getCurrentWeekStats() {
   return { weekStart, weekEnd, wkWorkouts, wkSports, doneDays, totalVol };
 }
 
-// 生成或获取某天的训练草稿
+// 判断草稿是否已被修改、采纳AI/智能方案或勾选过完成组（用于防止误覆盖）
+function hasDraftProgress(d) {
+  if (!d) return false;
+  if (d.isCustom || d.edited) return true;
+  if (d.note && d.note.trim()) return true;
+  return (d.exercises || []).some(ex => (ex.sets || []).some(s => s.done));
+}
+
+function getDraftKey(dayOfWeek, env) {
+  return `${env}_d${dayOfWeek}`;
+}
+
+function syncDraftToStore(d) {
+  if (!d) return;
+  if (!state.draftsByKey || typeof state.draftsByKey !== 'object') state.draftsByKey = {};
+  const key = getDraftKey(d.dayOfWeek, d.env);
+  state.draftsByKey[key] = d;
+  state.activeDraft = d;
+  persist();
+}
+
+function countDraftSets(d) {
+  let done = 0;
+  let total = 0;
+  for (const ex of (d?.exercises || [])) {
+    for (const s of (ex.sets || [])) {
+      total += 1;
+      if (s.done) done += 1;
+    }
+  }
+  return { done, total };
+}
+
+// 合并 AI 修改后的动作列表到当前草稿，保留未改动动作的已完成组数与已填重量
+function mergeModifiedExercisesIntoDraft(oldDraft, modResult) {
+  const oldById = new Map((oldDraft.exercises || []).map(ex => [ex.id, ex]));
+  const merged = modResult.exercises.map(ex => {
+    const prev = oldById.get(ex.id);
+    const setCount = Math.max(1, Math.min(8, Number(ex.sets) || 3));
+    const sets = Array.from({ length: setCount }, (_, i) => {
+      const prevSet = prev && prev.sets && prev.sets[i];
+      if (prevSet && prevSet.done) {
+        return { ...prevSet };
+      }
+      return {
+        weight: ex.weight !== '' && ex.weight !== undefined ? ex.weight : (prevSet?.weight ?? ''),
+        reps: ex.reps || prevSet?.reps || '10',
+        rpe: ex.rpe || prevSet?.rpe || '8',
+        done: false
+      };
+    });
+    return {
+      id: ex.id,
+      category: ex.category || 'accessory',
+      name: ex.name,
+      equip: ex.equip,
+      cue: ex.cue,
+      restSec: ex.restSec,
+      fixedNote: ex.fixedNote || '',
+      sets
+    };
+  });
+  oldDraft.title = modResult.title;
+  oldDraft.subtitle = modResult.subtitle;
+  oldDraft.estMinutes = modResult.estMinutes;
+  oldDraft.exercises = merged;
+  oldDraft.isCustom = true;
+  oldDraft.edited = true;
+  return oldDraft;
+}
+
+// 生成或获取某天的训练草稿（按「场地+星期」持久化，绝不因切后台/换日/刷新丢失进度或修改）
 function ensureWorkoutDraft(dayOfWeek, env, weekNum) {
   const tpl = WEEKLY_TEMPLATE.find(d => d.dayOfWeek === dayOfWeek) || WEEKLY_TEMPLATE[0];
   const today = getTodayStr();
-  if (
-    state.activeDraft &&
-    state.activeDraft.dayOfWeek === dayOfWeek &&
-    state.activeDraft.env === env &&
-    state.activeDraft.date === today
-  ) {
+  if (!state.draftsByKey || typeof state.draftsByKey !== 'object') state.draftsByKey = {};
+
+  // 1. 优先复用 activeDraft（若匹配当前选中的星期，哪怕跨午夜或已修改/已采纳AI）
+  if (state.activeDraft && state.activeDraft.dayOfWeek === dayOfWeek && state.activeDraft.env === env) {
+    state.draftsByKey[getDraftKey(dayOfWeek, env)] = state.activeDraft;
     return state.activeDraft;
   }
 
+  // 2. 其次查找 draftsByKey 中已保存的该星期草稿
+  const key = getDraftKey(dayOfWeek, env);
+  const stored = state.draftsByKey[key];
+  if (stored && (hasDraftProgress(stored) || stored.date === today)) {
+    state.activeDraft = stored;
+    persist();
+    return stored;
+  }
+
+  // 3. 否则从模板生成新草稿
   const phase = getPhaseForWeek(weekNum);
   const exercises = tpl.exercises.map(ex => {
     const spec = ex[env];
@@ -213,7 +298,7 @@ function ensureWorkoutDraft(dayOfWeek, env, weekNum) {
     };
   });
 
-  state.activeDraft = {
+  const fresh = {
     date: today,
     dayOfWeek,
     week: weekNum,
@@ -222,12 +307,17 @@ function ensureWorkoutDraft(dayOfWeek, env, weekNum) {
     code: tpl.code,
     title: tpl.title,
     subtitle: tpl.subtitle,
+    estMinutes: tpl.estMinutes,
     startedAt: Date.now(),
     note: '',
+    isCustom: false,
+    edited: false,
     exercises
   };
+  state.draftsByKey[key] = fresh;
+  state.activeDraft = fresh;
   persist();
-  return state.activeDraft;
+  return fresh;
 }
 
 function findLastLoggedWeight(exId, env) {
@@ -244,7 +334,7 @@ function findLastLoggedWeight(exId, env) {
 }
 
 // ==========================================
-// 悬浮音频倒计时器
+// 悬浮音频倒计时器（基于绝对时间戳 endTime，熄屏/切后台/重开不丢秒）
 // ==========================================
 function formatMMSS(sec) {
   const s = Math.max(0, Math.round(sec));
@@ -253,8 +343,80 @@ function formatMMSS(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+function saveTimerState() {
+  state.activeTimer = timer.visible ? {
+    totalSec: timer.totalSec,
+    remainSec: timer.remainSec,
+    endTime: timer.running ? timer.endTime : null,
+    running: timer.running,
+    visible: timer.visible
+  } : null;
+  persist();
+}
+
+function ensureTimerLoop() {
+  if (timer.intervalId) return;
+  timer.intervalId = setInterval(() => {
+    syncTimerFromClock(true);
+  }, 400);
+}
+
+function clearTimerLoop() {
+  if (timer.intervalId) {
+    clearInterval(timer.intervalId);
+    timer.intervalId = null;
+  }
+}
+
+function syncTimerFromClock(allowSound = true) {
+  if (!timer.visible || !timer.running || !timer.endTime) {
+    renderTimerBar();
+    return;
+  }
+  const remain = Math.ceil((timer.endTime - Date.now()) / 1000);
+  if (remain > 0) {
+    timer.remainSec = remain;
+    if (allowSound && remain <= 3 && timer.lastTickPlayed !== remain && state.profile.settings.soundEnabled) {
+      timer.lastTickPlayed = remain;
+      playCountdownTick(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
+    }
+    renderTimerBar();
+  } else {
+    timer.remainSec = 0;
+    timer.running = false;
+    timer.endTime = null;
+    timer.lastTickPlayed = null;
+    clearTimerLoop();
+    saveTimerState();
+    renderTimerBar();
+    if (allowSound && state.profile.settings.soundEnabled) {
+      playRestComplete(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
+    }
+    showToast('休息结束，开始下一组！', 2800);
+  }
+}
+
+function restoreTimerFromState() {
+  const saved = state.activeTimer;
+  if (!saved || !saved.visible) return;
+  timer.totalSec = Number(saved.totalSec) || 90;
+  timer.visible = true;
+  if (saved.running && saved.endTime) {
+    timer.endTime = Number(saved.endTime);
+    timer.running = true;
+    syncTimerFromClock(false);
+    if (timer.running) ensureTimerLoop();
+  } else {
+    timer.remainSec = Math.max(0, Number(saved.remainSec) || 0);
+    timer.running = false;
+    timer.endTime = null;
+    renderTimerBar();
+  }
+}
+
 function renderTimerBar() {
   const bar = $('#timer-bar');
+  if (!bar) return;
   if (!timer.visible) {
     bar.classList.add('hidden');
     return;
@@ -269,30 +431,16 @@ function renderTimerBar() {
 function startTimer(seconds) {
   unlockAudio();
   const dur = Math.max(5, Number(seconds) || state.profile.settings.defaultRestSec || 90);
-  clearInterval(timer.intervalId);
+  clearTimerLoop();
   timer.totalSec = dur;
   timer.remainSec = dur;
+  timer.endTime = Date.now() + dur * 1000;
+  timer.lastTickPlayed = null;
   timer.running = true;
   timer.visible = true;
+  saveTimerState();
   renderTimerBar();
-
-  timer.intervalId = setInterval(() => {
-    if (!timer.running) return;
-    timer.remainSec -= 1;
-    if (timer.remainSec > 0 && timer.remainSec <= 3 && state.profile.settings.soundEnabled) {
-      playCountdownTick(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
-    }
-    if (timer.remainSec <= 0) {
-      timer.remainSec = 0;
-      timer.running = false;
-      clearInterval(timer.intervalId);
-      if (state.profile.settings.soundEnabled) {
-        playRestComplete(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
-      }
-      showToast('休息结束，开始下一组！', 2600);
-    }
-    renderTimerBar();
-  }, 1000);
+  ensureTimerLoop();
 }
 
 function toggleTimerPause() {
@@ -301,20 +449,41 @@ function toggleTimerPause() {
     startTimer(timer.totalSec || 90);
     return;
   }
-  timer.running = !timer.running;
+  if (timer.running) {
+    syncTimerFromClock(false);
+    timer.running = false;
+    timer.endTime = null;
+    clearTimerLoop();
+  } else {
+    timer.running = true;
+    timer.endTime = Date.now() + timer.remainSec * 1000;
+    timer.lastTickPlayed = null;
+    ensureTimerLoop();
+  }
+  saveTimerState();
   renderTimerBar();
 }
 
 function adjustTimer(delta) {
-  timer.remainSec = Math.max(5, timer.remainSec + delta);
+  if (timer.running && timer.endTime) {
+    timer.endTime = Math.max(Date.now() + 5000, timer.endTime + delta * 1000);
+    timer.remainSec = Math.ceil((timer.endTime - Date.now()) / 1000);
+  } else {
+    timer.remainSec = Math.max(5, timer.remainSec + delta);
+  }
   if (timer.remainSec > timer.totalSec) timer.totalSec = timer.remainSec;
+  timer.lastTickPlayed = null;
+  saveTimerState();
   renderTimerBar();
 }
 
 function stopAndHideTimer() {
-  clearInterval(timer.intervalId);
+  clearTimerLoop();
   timer.running = false;
+  timer.endTime = null;
+  timer.lastTickPlayed = null;
   timer.visible = false;
+  saveTimerState();
   renderTimerBar();
 }
 
@@ -377,6 +546,14 @@ function renderTodayView() {
   const dynamicTargetKcal = state.profile.nutritionTargets.calories + Math.round(extraKcal * 0.45);
   const recentSport = getRecentExtraSportAlert();
   const todayDone = state.workouts.some(w => w.date === today);
+  const activeDraft = state.activeDraft && hasDraftProgress(state.activeDraft) ? state.activeDraft : null;
+  const heroTitle = activeDraft ? activeDraft.title : tpl.title;
+  const heroSub = activeDraft ? (activeDraft.subtitle || tpl.subtitle) : tpl.subtitle;
+  const heroEst = activeDraft ? (activeDraft.estMinutes || tpl.estMinutes) : tpl.estMinutes;
+  const heroProgress = activeDraft ? countDraftSets(activeDraft) : null;
+  const heroDayLabel = activeDraft
+    ? (WEEKLY_TEMPLATE.find(d => d.dayOfWeek === activeDraft.dayOfWeek)?.shortDay || tpl.shortDay)
+    : tpl.shortDay;
 
   // 寒假节点倒计时提示
   let scheduleNote = '';
@@ -394,21 +571,22 @@ function renderTodayView() {
     <div class="card card-hero ${envInfo.env === 'home' ? 'is-home' : ''}">
       <div class="card-head" style="margin-bottom:6px">
         <span class="card-kicker ${envInfo.env === 'home' ? 'orange' : ''}">
-          ${esc(tpl.shortDay)} · ${esc(phase.name)}
+          ${esc(heroDayLabel)} · ${esc(phase.name)}
         </span>
         <span class="badge ${envInfo.env === 'home' ? 'orange' : 'accent'}">
           ${envInfo.env === 'home' ? '🏠 居家小器械' : '🏋️ 学校健身房'}
         </span>
       </div>
-      <h2 style="margin:2px 0 4px;font-size:21px;font-weight:850">${esc(tpl.title)}</h2>
-      <p class="muted" style="margin:0 0 10px">${esc(tpl.subtitle)} · 约 ${tpl.estMinutes} 分钟</p>
+      <h2 style="margin:2px 0 4px;font-size:21px;font-weight:850">${esc(heroTitle)}</h2>
+      <p class="muted" style="margin:0 0 10px">${esc(heroSub)} · 约 ${heroEst} 分钟</p>
       <div class="tags-row" style="margin-bottom:13px">
-        ${tpl.tags.map(t => `<span class="badge">${esc(t)}</span>`).join('')}
+        ${activeDraft ? `<span class="badge purple">进行中 · ${heroProgress.done}/${heroProgress.total} 组</span>` : tpl.tags.map(t => `<span class="badge">${esc(t)}</span>`).join('')}
+        ${activeDraft && activeDraft.isCustom ? `<span class="badge accent">已动态调整</span>` : ''}
         ${todayDone ? `<span class="badge accent">✓ 今日已打卡</span>` : ''}
       </div>
       <div class="btn-row">
         <button class="btn ${envInfo.env === 'home' ? 'btn-orange' : 'btn-primary'}" type="button" id="btn-go-today-workout">
-          ${todayDone ? '查看/加练今日课' : '开始今日训练'}
+          ${activeDraft ? `继续训练 (${heroProgress.done}/${heroProgress.total})` : (todayDone ? '查看/加练今日课' : '开始今日训练')}
         </button>
         <button class="btn btn-secondary" type="button" id="btn-open-extra-sport">
           + 额外球类/跑步
@@ -460,6 +638,10 @@ function renderTodayView() {
                 <span class="tabular dim">${ex.sets}×${esc(ex.reps)}${ex.weight ? ` · ${esc(ex.weight)}kg` : ''} · RPE ${esc(ex.rpe)}</span>
               </div>
             `).join('')}
+          </div>
+          <div class="smart-tweak-row">
+            <input class="input" id="smart-tweak-input" type="text" placeholder="想改哪里？如：加一个弯举 / 删掉最后一个 / 组休改60s" value="${esc(smartTweakText)}">
+            <button class="btn btn-secondary sm" type="button" id="btn-smart-tweak" ${smartTweaking ? 'disabled' : ''}>${smartTweaking ? '微调中…' : 'AI微调'}</button>
           </div>
           <div class="btn-row" style="margin-top:10px">
             <button class="btn btn-primary sm" type="button" id="btn-adopt-smart">✓ 采纳并开始训练</button>
@@ -563,7 +745,11 @@ function renderTodayView() {
   `;
 
   $('#btn-go-today-workout')?.addEventListener('click', () => {
-    selectedDayOfWeek = dow;
+    if (activeDraft) {
+      selectedDayOfWeek = activeDraft.dayOfWeek;
+    } else {
+      selectedDayOfWeek = dow;
+    }
     switchTab('workout');
   });
   $('#btn-open-extra-sport')?.addEventListener('click', openExtraSportModal);
@@ -653,11 +839,62 @@ function renderTodayView() {
     }
   });
 
+  $('#smart-tweak-input')?.addEventListener('input', (e) => {
+    smartTweakText = e.target.value;
+  });
+
+  $('#btn-smart-tweak')?.addEventListener('click', async () => {
+    if (!smartRecommendation) return;
+    const apiKey = getSavedApiKey();
+    if (!apiKey) {
+      smartError = 'AI 微调需要先在右上角 ⚙ 设置填写 DeepSeek API Key。';
+      renderTodayView();
+      return;
+    }
+    const inst = (smartTweakText || '').trim();
+    if (!inst) {
+      showToast('先输入你想调整的内容，例如“加一个哑铃弯举”');
+      return;
+    }
+    smartTweaking = true;
+    smartError = '';
+    renderTodayView();
+    try {
+      const aiCfg = state.profile.aiConfig || DEFAULT_PROFILE.aiConfig;
+      const mod = await requestDeepSeekModifyWorkout({
+        apiKey,
+        baseUrl: aiCfg.baseUrl,
+        model: aiCfg.model,
+        currentWorkout: smartRecommendation,
+        instruction: inst,
+        env: envInfo.env,
+        profile: state.profile,
+        weekNum: cycle.week
+      });
+      smartRecommendation = {
+        ...smartRecommendation,
+        source: 'deepseek',
+        title: mod.title,
+        subtitle: mod.subtitle,
+        estMinutes: mod.estMinutes,
+        coachReason: `已微调：${mod.changeSummary}`,
+        exercises: mod.exercises
+      };
+      smartTweakText = '';
+      showToast('已按你的要求完成微调！');
+    } catch (err) {
+      smartError = err?.message || 'AI 微调失败，请重试';
+    } finally {
+      smartTweaking = false;
+      renderTodayView();
+    }
+  });
+
   $('#btn-adopt-smart')?.addEventListener('click', () => {
     if (!smartRecommendation) return;
     const rec = smartRecommendation;
     selectedDayOfWeek = rec.dayOfWeek || dow;
-    state.activeDraft = {
+    const newDraft = {
       date: today,
       dayOfWeek: selectedDayOfWeek,
       week: cycle.week,
@@ -666,7 +903,10 @@ function renderTodayView() {
       code: rec.code || 'UPPER-B',
       title: rec.title,
       subtitle: rec.subtitle,
+      estMinutes: rec.estMinutes || 60,
       startedAt: Date.now(),
+      isCustom: true,
+      edited: true,
       note: rec.source === 'deepseek' ? '[DeepSeek AI 编排] ' : '[本地智能调度] ',
       exercises: rec.exercises.map(ex => ({
         id: ex.id,
@@ -684,7 +924,7 @@ function renderTodayView() {
         }))
       }))
     };
-    persist();
+    syncDraftToStore(newDraft);
     showToast(`已采纳：${rec.title}`);
     switchTab('workout');
   });
@@ -736,9 +976,13 @@ function renderWorkoutView() {
         </button>
       </div>
       <div class="dim" style="margin-bottom:10px">${esc(phase.intensityHint)}</div>
-      <div class="preset-row">
+      <div class="preset-row" style="margin-bottom:10px">
         <span class="dim" style="align-self:center;margin-right:2px">计时器:</span>
         ${[60, 90, 120, 180].map(sec => `<button class="chip" type="button" data-quick-timer="${sec}">${sec}s</button>`).join('')}
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-secondary sm" type="button" id="btn-add-custom-ex">+ 添加动作</button>
+        <button class="btn btn-primary sm" type="button" id="btn-ai-mod-workout">🤖 AI 改动作</button>
       </div>
     </div>
 
@@ -752,7 +996,7 @@ function renderWorkoutView() {
     ${draft.exercises.map((ex, exIdx) => `
       <div class="ex-card ${ex.category === 'back_priority' ? 'is-back' : ''}">
         <div class="ex-head">
-          <div>
+          <div style="min-width:0;flex:1">
             <div class="ex-name">${esc(ex.name)}</div>
             <div class="tags-row" style="margin-top:4px">
               <span class="badge">${esc(ex.equip)}</span>
@@ -761,7 +1005,12 @@ function renderWorkoutView() {
               ${ex.fixedNote ? `<span class="dim" style="align-self:center">${esc(ex.fixedNote)}</span>` : ''}
             </div>
           </div>
-          ${ex.restSec > 0 ? `<button class="chip" type="button" data-quick-timer="${ex.restSec}">⏱ ${ex.restSec}s</button>` : ''}
+          <div class="ex-tools">
+            ${exIdx > 0 ? `<button class="ex-tool-btn" type="button" data-move-ex="${exIdx}-up" title="上移">↑</button>` : ''}
+            ${exIdx < draft.exercises.length - 1 ? `<button class="ex-tool-btn" type="button" data-move-ex="${exIdx}-down" title="下移">↓</button>` : ''}
+            <button class="ex-tool-btn" type="button" data-edit-ex="${exIdx}" title="编辑动作">✎</button>
+            <button class="ex-tool-btn danger" type="button" data-del-ex="${exIdx}" title="删除动作">×</button>
+          </div>
         </div>
         <div class="ex-cue">${esc(ex.cue)}</div>
         <div class="set-table">
@@ -815,19 +1064,61 @@ function renderWorkoutView() {
   });
 
   $('#btn-swap-env-inline')?.addEventListener('click', toggleEnvMode);
+  $('#btn-add-custom-ex')?.addEventListener('click', () => openExerciseEditorModal(draft, -1));
+  $('#btn-ai-mod-workout')?.addEventListener('click', () => openAIModifyWorkoutModal(draft, envInfo.env, cycle.week));
 
   $$('[data-quick-timer]').forEach(btn => {
     btn.addEventListener('click', () => startTimer(Number(btn.dataset.quickTimer)));
   });
 
-  $$('.set-input').forEach(inp => {
-    inp.addEventListener('change', () => {
-      const exIdx = Number(inp.dataset.ex);
-      const sIdx = Number(inp.dataset.set);
-      const field = inp.dataset.field;
-      draft.exercises[exIdx].sets[sIdx][field] = inp.value;
-      persist();
+  $$('[data-move-ex]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [idxStr, dir] = btn.dataset.moveEx.split('-');
+      const idx = Number(idxStr);
+      const target = dir === 'up' ? idx - 1 : idx + 1;
+      if (target < 0 || target >= draft.exercises.length) return;
+      const tmp = draft.exercises[idx];
+      draft.exercises[idx] = draft.exercises[target];
+      draft.exercises[target] = tmp;
+      draft.edited = true;
+      syncDraftToStore(draft);
+      renderWorkoutView();
     });
+  });
+
+  $$('[data-edit-ex]').forEach(btn => {
+    btn.addEventListener('click', () => openExerciseEditorModal(draft, Number(btn.dataset.editEx)));
+  });
+
+  $$('[data-del-ex]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.delEx);
+      if (draft.exercises.length <= 1) {
+        showToast('至少保留 1 个动作');
+        return;
+      }
+      if (!confirm(`确认从本次训练中删除「${draft.exercises[idx].name}」？`)) return;
+      draft.exercises.splice(idx, 1);
+      draft.edited = true;
+      syncDraftToStore(draft);
+      renderWorkoutView();
+      showToast('已删除动作并保存');
+    });
+  });
+
+  // 关键修复：input 事件实时落盘，手机输完数字直接退后台/熄屏也不会丢！
+  const saveSetField = (inp) => {
+    const exIdx = Number(inp.dataset.ex);
+    const sIdx = Number(inp.dataset.set);
+    const field = inp.dataset.field;
+    if (!draft.exercises[exIdx] || !draft.exercises[exIdx].sets[sIdx]) return;
+    draft.exercises[exIdx].sets[sIdx][field] = inp.value;
+    draft.edited = true;
+    syncDraftToStore(draft);
+  };
+  $$('.set-input').forEach(inp => {
+    inp.addEventListener('input', () => saveSetField(inp));
+    inp.addEventListener('change', () => saveSetField(inp));
   });
 
   $$('[data-toggle-set]').forEach(btn => {
@@ -836,7 +1127,8 @@ function renderWorkoutView() {
       const ex = draft.exercises[exIdx];
       const s = ex.sets[sIdx];
       s.done = !s.done;
-      persist();
+      draft.edited = true;
+      syncDraftToStore(draft);
       if (s.done) {
         if (state.profile.settings.soundEnabled) {
           playCheckSound(state.profile.settings.soundVolume);
@@ -854,7 +1146,8 @@ function renderWorkoutView() {
       const ex = draft.exercises[Number(btn.dataset.addSet)];
       const last = ex.sets[ex.sets.length - 1] || { weight: '', reps: '8', rpe: '8' };
       ex.sets.push({ weight: last.weight, reps: last.reps, rpe: last.rpe, done: false });
-      persist();
+      draft.edited = true;
+      syncDraftToStore(draft);
       renderWorkoutView();
     });
   });
@@ -864,7 +1157,8 @@ function renderWorkoutView() {
       const ex = draft.exercises[Number(btn.dataset.remSet)];
       if (ex.sets.length > 1) {
         ex.sets.pop();
-        persist();
+        draft.edited = true;
+        syncDraftToStore(draft);
         renderWorkoutView();
       }
     });
@@ -872,11 +1166,13 @@ function renderWorkoutView() {
 
   $('#workout-note-input')?.addEventListener('input', (e) => {
     draft.note = e.target.value;
-    persist();
+    draft.edited = true;
+    syncDraftToStore(draft);
   });
 
   $('#btn-reset-draft')?.addEventListener('click', () => {
     if (!confirm('重置今天的未保存草稿为默认推荐负荷？')) return;
+    if (state.draftsByKey) delete state.draftsByKey[getDraftKey(draft.dayOfWeek, draft.env)];
     state.activeDraft = null;
     persist();
     renderWorkoutView();
@@ -913,6 +1209,7 @@ function renderWorkoutView() {
       exercises: savedExercises,
       completedAt: Date.now()
     });
+    if (state.draftsByKey) delete state.draftsByKey[getDraftKey(draft.dayOfWeek, draft.env)];
     state.activeDraft = null;
     stopAndHideTimer();
     persist();
@@ -1492,10 +1789,162 @@ function toggleEnvMode() {
   const { envInfo } = getTodayContext();
   const next = envInfo.env === 'home' ? 'gym' : 'home';
   state.profile.manualModeOverride = next;
-  state.activeDraft = null; // 切换场地后重新生成对应动作库草稿
+  // 若另一场地已经有未完成草稿则保留并恢复，否则才切换为新场地预设（绝不丢失正在练的记录！）
+  const nextKey = getDraftKey(selectedDayOfWeek, next);
+  state.activeDraft = (state.draftsByKey && state.draftsByKey[nextKey]) || null;
   persist();
   renderCurrentView();
   showToast(`已切换为：${next === 'home' ? '居家小器械模式' : '学校健身房模式'}`);
+}
+
+// 手动添加 / 编辑当前训练课里的动作
+function openExerciseEditorModal(draft, exIdx) {
+  const isNew = exIdx < 0;
+  const ex = isNew ? {
+    name: '',
+    equip: draft.env === 'home' ? '10kg哑铃/弹力带' : '杠铃/哑铃',
+    category: 'accessory',
+    restSec: 90,
+    cue: '控制离心，顶峰停顿1秒',
+    sets: [{ weight: '', reps: '10', rpe: '8' }, { weight: '', reps: '10', rpe: '8' }, { weight: '', reps: '10', rpe: '8' }]
+  } : draft.exercises[exIdx];
+  const firstSet = ex.sets?.[0] || { weight: '', reps: '10', rpe: '8' };
+
+  openModal(isNew ? '添加动作到当前训练' : '编辑动作', `
+    <div class="field"><label>动作名称</label><input class="input" id="ed-name" placeholder="例如：哑铃侧平举 / 弹力带弯举" value="${esc(ex.name)}"></div>
+    <div class="form-grid-2">
+      <div class="field"><label>器械</label><input class="input" id="ed-equip" value="${esc(ex.equip || '')}"></div>
+      <div class="field">
+        <label>分类</label>
+        <select class="select" id="ed-cat">
+          <option value="main" ${ex.category === 'main' ? 'selected' : ''}>主项力量</option>
+          <option value="back_priority" ${ex.category === 'back_priority' ? 'selected' : ''}>背部强化</option>
+          <option value="power" ${ex.category === 'power' ? 'selected' : ''}>爆发力</option>
+          <option value="accessory" ${ex.category === 'accessory' ? 'selected' : ''}>辅助动作</option>
+          <option value="core" ${ex.category === 'core' ? 'selected' : ''}>核心</option>
+          <option value="cardio" ${ex.category === 'cardio' ? 'selected' : ''}>心肺体能</option>
+          <option value="mobility" ${ex.category === 'mobility' ? 'selected' : ''}>拉伸恢复</option>
+        </select>
+      </div>
+    </div>
+    ${isNew ? `
+      <div class="form-grid-3">
+        <div class="field"><label>组数</label><input class="input tabular" id="ed-sets" type="number" min="1" max="8" value="3"></div>
+        <div class="field"><label>次数/时长</label><input class="input" id="ed-reps" value="10-12"></div>
+        <div class="field"><label>重量(kg)</label><input class="input tabular" id="ed-weight" type="number" step="0.5" placeholder="选填"></div>
+      </div>
+    ` : ''}
+    <div class="form-grid-2">
+      <div class="field"><label>组间休息(秒)</label><input class="input tabular" id="ed-rest" type="number" min="0" max="300" value="${ex.restSec ?? 90}"></div>
+      ${isNew ? `<div class="field"><label>目标 RPE</label><input class="input tabular" id="ed-rpe" value="${esc(firstSet.rpe || '8')}"></div>` : ''}
+    </div>
+    <div class="field"><label>动作要领 / 备注</label><textarea class="textarea" id="ed-cue" rows="2">${esc(ex.cue || '')}</textarea></div>
+    <button class="btn btn-primary full" type="button" id="btn-save-ex-edit">${isNew ? '+ 添加并保存' : '保存修改'}</button>
+  `, (body) => {
+    body.querySelector('#btn-save-ex-edit').addEventListener('click', () => {
+      const name = body.querySelector('#ed-name').value.trim();
+      if (!name) {
+        showToast('请输入动作名称');
+        return;
+      }
+      const equip = body.querySelector('#ed-equip').value.trim() || '徒手';
+      const category = body.querySelector('#ed-cat').value || 'accessory';
+      const restSec = Math.max(0, Math.min(300, Number(body.querySelector('#ed-rest').value) || 0));
+      const cue = body.querySelector('#ed-cue').value.trim() || '保持动作控制与呼吸';
+      if (isNew) {
+        const setCount = Math.max(1, Math.min(8, Number(body.querySelector('#ed-sets').value) || 3));
+        const reps = body.querySelector('#ed-reps').value.trim() || '10';
+        const weight = body.querySelector('#ed-weight').value;
+        const rpe = body.querySelector('#ed-rpe').value.trim() || '8';
+        draft.exercises.push({
+          id: `custom_${Date.now()}`,
+          category,
+          name,
+          equip,
+          cue,
+          restSec,
+          fixedNote: '自定义',
+          sets: Array.from({ length: setCount }, () => ({ weight, reps, rpe, done: false }))
+        });
+      } else {
+        ex.name = name;
+        ex.equip = equip;
+        ex.category = category;
+        ex.restSec = restSec;
+        ex.cue = cue;
+      }
+      draft.edited = true;
+      draft.isCustom = true;
+      syncDraftToStore(draft);
+      closeModal();
+      renderWorkoutView();
+      showToast(isNew ? `已添加：${name}` : `已更新：${name}`);
+    });
+  });
+}
+
+// AI 自然语言实时增删改当前训练课表
+function openAIModifyWorkoutModal(draft, env, weekNum) {
+  openModal('🤖 DeepSeek AI 实时改动作', `
+    <div class="dim">直接说出你想怎么调整今天的课表，AI 会保留你已经打卡完成的组数，只改动你需要调整的部分：</div>
+    <div class="preset-row">
+      <button class="chip" type="button" data-ai-quick="帮我再加一个二头弯举 3×12">加二头弯举</button>
+      <button class="chip" type="button" data-ai-quick="删掉最后一个动作，整体缩短到40分钟内">精简时长</button>
+      <button class="chip" type="button" data-ai-quick="把所有组间休息改成60秒提高燃脂密度">休60s燃脂</button>
+      <button class="chip" type="button" data-ai-quick="再加一个背部强化动作 3×15">加练背部</button>
+    </div>
+    <div class="field">
+      <label>你的修改指令</label>
+      <textarea class="textarea" id="ai-mod-inst" rows="3" placeholder="例如：把跳箱换成原地纵跳，再加一个侧平举 3×15，每组休息60秒"></textarea>
+    </div>
+    <div id="ai-mod-status" class="dim"></div>
+    <button class="btn btn-primary full" type="button" id="btn-run-ai-mod">立即让 AI 调整课表</button>
+  `, (body) => {
+    body.querySelectorAll('[data-ai-quick]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        body.querySelector('#ai-mod-inst').value = btn.dataset.aiQuick;
+      });
+    });
+    body.querySelector('#btn-run-ai-mod').addEventListener('click', async () => {
+      const apiKey = getSavedApiKey();
+      const statusEl = body.querySelector('#ai-mod-status');
+      const runBtn = body.querySelector('#btn-run-ai-mod');
+      if (!apiKey) {
+        statusEl.innerHTML = `<span style="color:var(--orange)">请先在右上角 ⚙ 设置填写 DeepSeek API Key（仅保存在本机）。</span>`;
+        return;
+      }
+      const inst = body.querySelector('#ai-mod-inst').value.trim();
+      if (!inst) {
+        showToast('请先输入你的修改要求');
+        return;
+      }
+      runBtn.disabled = true;
+      runBtn.textContent = 'AI 修改中…';
+      statusEl.textContent = '正在结合当前场地与已完成组数生成修改…';
+      try {
+        const aiCfg = state.profile.aiConfig || DEFAULT_PROFILE.aiConfig;
+        const mod = await requestDeepSeekModifyWorkout({
+          apiKey,
+          baseUrl: aiCfg.baseUrl,
+          model: aiCfg.model,
+          currentWorkout: draft,
+          instruction: inst,
+          env,
+          profile: state.profile,
+          weekNum
+        });
+        mergeModifiedExercisesIntoDraft(draft, mod);
+        syncDraftToStore(draft);
+        closeModal();
+        renderWorkoutView();
+        showToast(`AI 已更新：${mod.changeSummary}`, 3600);
+      } catch (err) {
+        statusEl.innerHTML = `<span style="color:var(--danger)">${esc(err?.message || '调用失败，请重试')}</span>`;
+        runBtn.disabled = false;
+        runBtn.textContent = '立即让 AI 调整课表';
+      }
+    });
+  });
 }
 
 function openExtraSportModal() {
@@ -1765,12 +2214,16 @@ function openSettingsModal() {
       p.aiConfig.baseUrl = body.querySelector('#set-ai-base').value.trim() || 'https://api.deepseek.com';
       p.aiConfig.model = body.querySelector('#set-ai-model').value.trim() || 'deepseek-chat';
       setSavedApiKey(body.querySelector('#set-ai-key').value);
-      state.activeDraft = null;
+      // 保留已有训练进度与自定义动作草稿，仅清空未开始编辑的默认草稿以便刷新推荐重量
+      if (state.activeDraft && !hasDraftProgress(state.activeDraft)) {
+        if (state.draftsByKey) delete state.draftsByKey[getDraftKey(state.activeDraft.dayOfWeek, state.activeDraft.env)];
+        state.activeDraft = null;
+      }
       persist();
       applyTheme(p.settings.theme);
       closeModal();
       renderCurrentView();
-      showToast('设置已保存并重新同步建议重量');
+      showToast('设置已保存');
     });
 
     body.querySelector('#btn-export-json').addEventListener('click', () => {
@@ -1851,6 +2304,31 @@ function init() {
     $('#btn-timer-close').addEventListener('click', stopAndHideTimer);
     $$('[data-timer-adj]').forEach(btn => {
       btn.addEventListener('click', () => adjustTimer(Number(btn.dataset.timerAdj)));
+    });
+
+    // 若存在未完成的进行中/自定义训练草稿，启动时自动对齐其星期，防止被覆盖！
+    if (state.activeDraft && hasDraftProgress(state.activeDraft)) {
+      selectedDayOfWeek = state.activeDraft.dayOfWeek || selectedDayOfWeek;
+    }
+
+    // 恢复熄屏/后台前正在进行的倒计时
+    restoreTimerFromState();
+
+    // 监听熄屏唤醒、切回前台、页面隐藏：立即校准绝对时间戳并落盘
+    const onWake = () => {
+      if (document.visibilityState === 'visible') {
+        syncTimerFromClock(true);
+      } else {
+        saveTimerState();
+        persist();
+      }
+    };
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('focus', () => syncTimerFromClock(true));
+    window.addEventListener('pageshow', () => syncTimerFromClock(true));
+    window.addEventListener('pagehide', () => {
+      saveTimerState();
+      persist();
     });
 
     // 立即首屏渲染，绝不被 IndexedDB 阻塞在“加载中…”

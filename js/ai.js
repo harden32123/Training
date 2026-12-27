@@ -339,3 +339,131 @@ export async function requestDeepSeekPlan({
     }))
   };
 }
+
+// ==========================================
+// 3. DeepSeek AI 按用户自然语言实时增删改当前课表
+// ==========================================
+export async function requestDeepSeekModifyWorkout({
+  apiKey,
+  baseUrl = 'https://api.deepseek.com',
+  model = 'deepseek-chat',
+  currentWorkout,
+  instruction,
+  env,
+  profile,
+  weekNum
+}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) throw new Error('NO_API_KEY');
+  const cleanInst = String(instruction || '').trim();
+  if (!cleanInst) throw new Error('请先输入你想怎么调整动作');
+
+  const equipDesc = env === 'home'
+    ? '寒假居家极简条件：仅有 10kg×2 可调节小哑铃 + 1 条弹力带 + 徒手/椅子/地面/户外。严禁安排杠铃、器械、龙门架、壶铃、单杠、健腹轮！'
+    : '学校商业健身房：杠铃、哑铃、龙门架、引体单杠、腿部器械齐全。';
+
+  // 把当前动作压缩为清晰 JSON，保留已完成组状态提示
+  const compactExercises = (currentWorkout.exercises || []).map((ex, i) => ({
+    index: i + 1,
+    id: ex.id,
+    name: ex.name,
+    equip: ex.equip,
+    category: ex.category || 'accessory',
+    sets: Array.isArray(ex.sets) ? ex.sets.length : (Number(ex.sets) || 3),
+    reps: Array.isArray(ex.sets) ? (ex.sets[0]?.reps || '10') : String(ex.reps || '10'),
+    weight: Array.isArray(ex.sets) ? (ex.sets[0]?.weight ?? '') : (ex.weight ?? ''),
+    rpe: Array.isArray(ex.sets) ? (ex.sets[0]?.rpe || '8') : String(ex.rpe || '8'),
+    restSec: ex.restSec ?? 90,
+    cue: ex.cue || '',
+    completedSets: Array.isArray(ex.sets) ? ex.sets.filter(s => s.done).length : 0
+  }));
+
+  const systemPrompt = `你是专业运动表现教练。用户正在查看或执行一份训练课表，请**严格根据用户的修改指令**增删改这份课表，没被要求改动且依然合理的动作请尽量原样保留（保留原 id 与已完成组数）。
+要求：
+1. 必须严格返回合法 JSON 对象，不要附加解释文字。
+2. 严守当前场地器械限制：${equipDesc}
+3. JSON 格式：
+{
+  "title": "调整后的标题（没要求改可沿用原名）",
+  "subtitle": "一句简短副标题",
+  "estMinutes": 预估分钟整数,
+  "changeSummary": "用1-2句中文简洁说明本次具体新增/替换/删除/调整了什么",
+  "exercises": [
+    {
+      "id": "保留原id，如果是新增动作请填 new_1、new_2 等",
+      "name": "动作名称",
+      "equip": "器械",
+      "category": "main | power | back_priority | accessory | core | cardio | mobility",
+      "sets": 整数(1到6),
+      "reps": "如 10-12 或 45s",
+      "weight": "数字(kg，无负重则留空字符串)",
+      "rpe": "如 8",
+      "restSec": 整数秒(0到240),
+      "cue": "一句动作要领"
+    }
+  ]
+}`;
+
+  const userPrompt = `当前周期：第${weekNum}/16周
+用户力量基准：深蹲5×5=${profile.benchmarks.squat5x5}kg，卧推5×5=${profile.benchmarks.bench5x5}kg，引体=${profile.benchmarks.pullupMax}次
+当前课表标题：${currentWorkout.title}
+当前动作列表：
+${JSON.stringify(compactExercises, null, 2)}
+
+我的修改要求：${cleanInst}
+
+请直接返回修改后的完整 JSON 课表。`;
+
+  const endpoint = `${String(baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '')}/chat/completions`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${cleanKey}`
+    },
+    body: JSON.stringify({
+      model: model || 'deepseek-chat',
+      temperature: 0.3,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ]
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`API 请求失败 (${resp.status})${errText ? '：' + errText.slice(0, 120) : ''}`);
+  }
+
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('API 返回内容为空');
+
+  const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  const parsed = JSON.parse(jsonText);
+  if (!parsed || !Array.isArray(parsed.exercises) || !parsed.exercises.length) {
+    throw new Error('AI 返回的动作列表无效，请重试');
+  }
+
+  return {
+    title: String(parsed.title || currentWorkout.title || '定制训练课'),
+    subtitle: String(parsed.subtitle || currentWorkout.subtitle || '已按你的要求微调'),
+    estMinutes: Number(parsed.estMinutes) || Number(currentWorkout.estMinutes) || 60,
+    changeSummary: String(parsed.changeSummary || '已按你的要求更新动作列表'),
+    exercises: parsed.exercises.map((ex, idx) => ({
+      id: ex.id && !String(ex.id).startsWith('new_') ? String(ex.id) : `mod_${Date.now()}_${idx}`,
+      category: ex.category || 'accessory',
+      name: String(ex.name || `动作 ${idx + 1}`),
+      equip: String(ex.equip || (env === 'home' ? '居家器械' : '健身房')),
+      cue: String(ex.cue || '控制节奏，注意呼吸'),
+      restSec: Math.max(0, Math.min(240, Number(ex.restSec) || 90)),
+      fixedNote: '',
+      sets: Math.max(1, Math.min(6, Number(ex.sets) || 3)),
+      reps: String(ex.reps || '10'),
+      rpe: String(ex.rpe || '8'),
+      weight: ex.weight === undefined || ex.weight === null ? '' : String(ex.weight)
+    }))
+  };
+}

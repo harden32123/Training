@@ -1265,3 +1265,53 @@ details.preview-day-box summary::-webkit-details-marker {
   opacity: 0.6;
   cursor: wait;
 }
+
+/* 动作卡片工具栏（上移/下移/编辑/删除） */
+.ex-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ex-tool-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card-2);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ex-tool-btn:active {
+  transform: scale(0.93);
+}
+
+.ex-tool-btn.danger {
+  color: var(--danger);
+}
+
+/* AI 推荐卡片内的微调输入框 */
+.smart-tweak-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  align-items: center;
+}
+
+.smart-tweak-row .input {
+  flex: 1;
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+
+.smart-tweak-row .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
