@@ -1,0 +1,18 @@
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE
+.vscode/
+.idea/
+
+# Local secrets & exported personal backups
+.env
+*.local
+apex-athlete-backup-*.json
+apex-workouts-*.csv
+
+# Dependencies / logs
+node_modules/
+*.log
