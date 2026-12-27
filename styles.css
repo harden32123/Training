@@ -1315,3 +1315,26 @@ details.preview-day-box summary::-webkit-details-marker {
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* AI 训练复盘分析报告 */
+.analysis-sec {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.analysis-sec ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.analysis-lbl {
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.analysis-lbl.accent { color: var(--accent); }
+.analysis-lbl.orange { color: var(--orange); }
+.analysis-lbl.blue { color: var(--blue); }

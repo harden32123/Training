@@ -467,3 +467,111 @@ ${JSON.stringify(compactExercises, null, 2)}
     }))
   };
 }
+
+// ==========================================
+// 4. DeepSeek AI 分析当天 / 某个周期训练情况
+// ==========================================
+export async function requestDeepSeekAnalyzeTraining({
+  apiKey,
+  baseUrl = 'https://api.deepseek.com',
+  model = 'deepseek-chat',
+  scopeLabel,
+  scopeType, // 'day' | 'week' | 'phase' | 'single'
+  profile,
+  workouts = [],
+  sports = [],
+  metrics = [],
+  extraContext = '',
+  userQuestion = ''
+}) {
+  const cleanKey = String(apiKey || '').trim();
+  if (!cleanKey) throw new Error('NO_API_KEY');
+
+  const compactWorkouts = workouts.map(w => ({
+    date: w.date,
+    week: w.week,
+    env: w.env === 'home' ? '居家' : '健身房',
+    title: w.title,
+    durationMin: w.durationMin,
+    totalVolume: w.totalVolume,
+    note: w.note || '',
+    exercises: (w.exercises || []).map(e => ({
+      name: e.name,
+      category: e.category,
+      doneSets: (e.sets || []).filter(s => s.done).length,
+      totalSets: (e.sets || []).length,
+      sampleSets: (e.sets || []).filter(s => s.done).slice(0, 5).map(s => `${s.weight || '自重'}×${s.reps}(RPE${s.rpe || '-'})`)
+    }))
+  }));
+
+  const systemPrompt = `你是专业运动表现与力量训练数据分析教练。请基于用户的真实训练日志、额外运动和体重趋势，给出**客观、具体、不空泛**的训练情况复盘与下一步建议。
+要求：
+1. 必须严格返回合法 JSON 对象，不要包含额外文字。
+2. 重点关注：训练完成度与容量质量、背部薄弱项刺激是否足够、疲劳与恢复风险（如球类+下肢叠加）、减脂与力量保持平衡。
+3. JSON 格式严格如下：
+{
+  "headline": "一句核心结论（15-28字）",
+  "score": 1到10的整数评分（数据极少时给中性客观分）,
+  "highlights": ["亮点1", "亮点2"],
+  "risks": ["需要关注的问题或风险1", "问题2"],
+  "recommendations": ["具体可执行建议1", "具体建议2", "具体建议3"],
+  "nextStep": "一句接下来最优先要做的小目标"
+}`;
+
+  const userPrompt = `分析范围：${scopeLabel}（类型：${scopeType}）
+个人档案：男，${profile.age}岁，${profile.heightCm}cm，当前${profile.currentWeightKg}kg，目标${profile.targetWeightKg}kg（减脂+运动表现，薄弱项：背部力量/引体当前${profile.benchmarks.pullupMax}次）
+基准成绩：深蹲5×5=${profile.benchmarks.squat5x5}kg，卧推5×5=${profile.benchmarks.bench5x5}kg
+${extraContext ? `补充信息：${extraContext}\n` : ''}
+训练记录（${compactWorkouts.length} 条）：
+${compactWorkouts.length ? JSON.stringify(compactWorkouts, null, 2) : '该范围暂无已完成的训练记录'}
+
+额外球类/有氧运动（${sports.length} 条）：
+${sports.length ? sports.map(s => `${s.date} ${s.name} ${s.minutes}分钟(约${s.estKcal}kcal)`).join('；') : '无'}
+
+身体指标记录（${metrics.length} 条）：
+${metrics.length ? metrics.map(m => `${m.date} ${m.weightKg}kg${m.waistCm ? ` 腰围${m.waistCm}cm` : ''}${m.bodyFatPct ? ` 体脂${m.bodyFatPct}%` : ''}`).join('；') : '无'}
+
+${userQuestion ? `用户重点想了解：${userQuestion}` : '请给出全面复盘与下阶段调整建议。'}`;
+
+  const endpoint = `${String(baseUrl || 'https://api.deepseek.com').replace(/\/+$/, '')}/chat/completions`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${cleanKey}`
+    },
+    body: JSON.stringify({
+      model: model || 'deepseek-chat',
+      temperature: 0.35,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt }
+      ]
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`API 请求失败 (${resp.status})${errText ? '：' + errText.slice(0, 120) : ''}`);
+  }
+
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (!content) throw new Error('API 返回内容为空');
+
+  const jsonText = content.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  const parsed = JSON.parse(jsonText);
+  return {
+    id: `rep_${Date.now()}`,
+    scopeLabel,
+    scopeType,
+    createdAt: Date.now(),
+    headline: String(parsed.headline || `${scopeLabel} 训练复盘完成`),
+    score: Math.max(1, Math.min(10, Number(parsed.score) || 7)),
+    highlights: Array.isArray(parsed.highlights) ? parsed.highlights.map(String) : [],
+    risks: Array.isArray(parsed.risks) ? parsed.risks.map(String) : [],
+    recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations.map(String) : [],
+    nextStep: String(parsed.nextStep || '')
+  };
+}

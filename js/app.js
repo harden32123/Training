@@ -34,7 +34,8 @@ import {
   TIME_OPTIONS,
   recommendTodayLocal,
   requestDeepSeekPlan,
-  requestDeepSeekModifyWorkout
+  requestDeepSeekModifyWorkout,
+  requestDeepSeekAnalyzeTraining
 } from './ai.js';
 import { unlockAudio, playCountdownTick, playRestComplete, playCheckSound } from './audio.js';
 import { renderLineChartSVG, renderBarChartSVG } from './charts.js';
@@ -64,6 +65,12 @@ let smartLoading = false;
 let smartError = '';
 let smartTweakText = '';
 let smartTweaking = false;
+
+// AI 训练复盘分析状态
+let analysisLoading = false;
+let analysisError = '';
+let analysisQuestion = '';
+let activeReportId = null;
 
 // 悬浮倒计时器状态（基于绝对时间戳 endTime，熄屏/切后台/重开仍精准倒计时）
 const timer = {
@@ -580,6 +587,7 @@ function renderTodayView() {
       <h2 style="margin:2px 0 4px;font-size:21px;font-weight:850">${esc(heroTitle)}</h2>
       <p class="muted" style="margin:0 0 10px">${esc(heroSub)} · 约 ${heroEst} 分钟</p>
       <div class="tags-row" style="margin-bottom:13px">
+        <span class="badge accent">本周 ${wk.wkWorkouts.length}/5 练</span>
         ${activeDraft ? `<span class="badge purple">进行中 · ${heroProgress.done}/${heroProgress.total} 组</span>` : tpl.tags.map(t => `<span class="badge">${esc(t)}</span>`).join('')}
         ${activeDraft && activeDraft.isCustom ? `<span class="badge accent">已动态调整</span>` : ''}
         ${todayDone ? `<span class="badge accent">✓ 今日已打卡</span>` : ''}
@@ -597,8 +605,7 @@ function renderTodayView() {
     <div class="card">
       <div class="card-head" style="margin-bottom:8px">
         <div>
-          <span class="card-kicker purple">双层智能编排 · 本地 + DeepSeek AI</span>
-          <h3 class="card-title">今天状态快检（动态重排不乱大周期）</h3>
+          <h3 class="card-title">今天状态快检</h3>
         </div>
         ${getSavedApiKey() ? `<span class="badge accent">AI 已配置</span>` : `<span class="badge">离线引擎</span>`}
       </div>
@@ -659,50 +666,6 @@ function renderTodayView() {
         </div>
       </div>
     ` : ''}
-
-    <div class="alert-banner info">
-      <span style="font-size:16px;line-height:1">📅</span>
-      <div>${scheduleNote}</div>
-    </div>
-
-    <div class="stats-grid">
-      <div class="stat-box">
-        <div class="stat-label">当前体重</div>
-        <div class="stat-value">${curWeight.toFixed(1)}<span class="stat-unit">kg</span></div>
-        <div class="dim">目标 ${targetWeight} kg</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-label">本周训练</div>
-        <div class="stat-value" style="color:var(--accent)">${wk.wkWorkouts.length}<span class="stat-unit">/ 5次</span></div>
-        <div class="dim">另加运动 ${wk.wkSports.length} 次</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-label">今日热量</div>
-        <div class="stat-value" style="color:${kcalIn > dynamicTargetKcal ? 'var(--orange)' : 'var(--text)'}">${kcalIn}</div>
-        <div class="dim">/ ${dynamicTargetKcal} kcal</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <h3 class="card-title">减脂与背部突破进度</h3>
-        <span class="badge accent">${cutPct}% 减脂达成</span>
-      </div>
-      <div style="margin-bottom:10px">
-        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">
-          <span class="muted">体重目标：${state.profile.startWeightKg} → <b>${targetWeight} kg</b></span>
-          <span class="tabular" style="color:var(--accent);font-weight:700">已减 ${weightLost.toFixed(1)} kg</span>
-        </div>
-        <div class="progress-track"><div class="progress-fill" style="width:${Math.max(4, cutPct)}%"></div></div>
-      </div>
-      <div>
-        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px">
-          <span class="muted">今日蛋白质：<b>${proteinIn}</b> / ${state.profile.nutritionTargets.proteinG} g</span>
-          <span class="tabular muted">${Math.round((proteinIn / Math.max(1, state.profile.nutritionTargets.proteinG)) * 100)}%</span>
-        </div>
-        <div class="progress-track"><div class="progress-fill orange" style="width:${Math.min(100, (proteinIn / Math.max(1, state.profile.nutritionTargets.proteinG)) * 100)}%"></div></div>
-      </div>
-    </div>
 
     <div class="card">
       <div class="card-head">
@@ -1318,6 +1281,51 @@ function renderPlanView() {
       </div>
     </div>
 
+    <div class="card" id="ai-analysis-card">
+      <div class="card-head" style="margin-bottom:6px">
+        <div>
+          <span class="card-kicker purple">AI Coach Review</span>
+          <h3 class="card-title">🤖 AI 训练情况分析（当天 / 周期）</h3>
+        </div>
+        ${getSavedApiKey() ? `<span class="badge accent">已配置</span>` : `<span class="badge">需填Key</span>`}
+      </div>
+      <div class="dim" style="margin-bottom:8px">
+        分析你当天或所选周期（当前选中 <b>W${preview.weekNum} · ${esc(preview.phase.shortName)}</b>）的完成度、容量、背部刺激与恢复风险，报告自动保存到本机。
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <input class="input" id="ai-analysis-q" type="text" placeholder="可选：补充想问的重点，如“本周背部练够了吗？”" value="${esc(analysisQuestion)}">
+      </div>
+      <div class="btn-row" style="flex-wrap:wrap">
+        <button class="btn btn-secondary sm" type="button" data-ai-analyze="day" ${analysisLoading ? 'disabled' : ''}>${analysisLoading ? '分析中…' : '分析今天训练'}</button>
+        <button class="btn btn-primary sm" type="button" data-ai-analyze="week" ${analysisLoading ? 'disabled' : ''}>${analysisLoading ? '分析中…' : `分析 W${preview.weekNum}`}</button>
+        <button class="btn btn-secondary sm" type="button" data-ai-analyze="phase" ${analysisLoading ? 'disabled' : ''}>${analysisLoading ? '分析中…' : `分析${esc(preview.phase.shortName)}`}</button>
+      </div>
+      ${analysisError ? `<div class="alert-banner" style="margin-top:10px">${esc(analysisError)}</div>` : ''}
+      ${(() => {
+        const reports = state.aiReports || [];
+        const shown = reports.find(r => r.id === activeReportId) || reports[0];
+        if (!shown) return '';
+        return `
+          <div class="smart-result-box" style="margin-top:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">
+              <strong style="font-size:13.5px">${esc(shown.scopeLabel)}</strong>
+              <span class="badge accent tabular">评分 ${shown.score}/10</span>
+            </div>
+            <div class="smart-reason" style="font-weight:700">${esc(shown.headline)}</div>
+            ${shown.highlights?.length ? `<div class="analysis-sec"><div class="analysis-lbl accent">✓ 训练亮点</div><ul>${shown.highlights.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+            ${shown.risks?.length ? `<div class="analysis-sec"><div class="analysis-lbl orange">! 风险与不足</div><ul>${shown.risks.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+            ${shown.recommendations?.length ? `<div class="analysis-sec"><div class="analysis-lbl blue">→ 调整建议</div><ul>${shown.recommendations.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+            ${shown.nextStep ? `<div class="dim" style="margin-top:6px"><b>下一步重点：</b>${esc(shown.nextStep)}</div>` : ''}
+            ${reports.length > 1 ? `
+              <div class="preset-row" style="margin-top:8px">
+                ${reports.slice(0, 5).map(r => `<button class="chip ${r.id === shown.id ? 'active' : ''}" type="button" data-pick-report="${r.id}">${esc(r.scopeLabel)}</button>`).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      })()}
+    </div>
+
     <div class="card">
       <div class="card-head">
         <h3 class="card-title">历史训练记录（${state.workouts.length} 次）</h3>
@@ -1325,7 +1333,7 @@ function renderPlanView() {
       </div>
       ${recentWorkouts.length === 0 ? `<div class="chart-empty">还没有已保存的训练记录，去“训练”页打卡第一堂课吧！</div>` : recentWorkouts.map(w => `
         <div class="log-item">
-          <div style="min-width:0">
+          <div style="min-width:0;flex:1">
             <div style="font-weight:700;font-size:13.5px">
               ${esc(w.title)}
               <span class="badge ${w.env === 'home' ? 'orange' : 'accent'}" style="margin-left:4px">${w.env === 'home' ? '居家' : '健身房'}</span>
@@ -1335,11 +1343,125 @@ function renderPlanView() {
               ${w.note ? `<br/>备注：${esc(w.note)}` : ''}
             </div>
           </div>
-          <button class="btn btn-ghost sm" type="button" data-del-wk="${w.id}">删</button>
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            <button class="btn btn-secondary sm" type="button" data-analyze-wk="${w.id}">AI分析</button>
+            <button class="btn btn-ghost sm" type="button" data-del-wk="${w.id}">删</button>
+          </div>
         </div>
       `).join('')}
     </div>
   `;
+
+  $('#ai-analysis-q')?.addEventListener('input', (e) => {
+    analysisQuestion = e.target.value;
+  });
+
+  const runAnalysis = async ({ scopeType, scopeLabel, workouts, sports, metrics, extraContext }) => {
+    const apiKey = getSavedApiKey();
+    if (!apiKey) {
+      analysisError = '尚未填写 DeepSeek API Key，请点右上角 ⚙ 设置填写（仅保存在本机）。';
+      renderPlanView();
+      return;
+    }
+    analysisLoading = true;
+    analysisError = '';
+    renderPlanView();
+    try {
+      const aiCfg = state.profile.aiConfig || DEFAULT_PROFILE.aiConfig;
+      const report = await requestDeepSeekAnalyzeTraining({
+        apiKey,
+        baseUrl: aiCfg.baseUrl,
+        model: aiCfg.model,
+        scopeType,
+        scopeLabel,
+        profile: state.profile,
+        workouts,
+        sports,
+        metrics,
+        extraContext,
+        userQuestion: analysisQuestion.trim()
+      });
+      if (!Array.isArray(state.aiReports)) state.aiReports = [];
+      state.aiReports.unshift(report);
+      state.aiReports = state.aiReports.slice(0, 15);
+      activeReportId = report.id;
+      analysisQuestion = '';
+      persist();
+      showToast(`已完成「${scopeLabel}」分析！`);
+    } catch (err) {
+      analysisError = err?.message || 'AI 分析失败，请重试';
+    } finally {
+      analysisLoading = false;
+      renderPlanView();
+    }
+  };
+
+  $$('[data-ai-analyze]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.aiAnalyze;
+      const today = getTodayStr();
+      if (mode === 'day') {
+        const wList = state.workouts.filter(w => w.date === today);
+        // 若今天还有进行中的草稿也一并传给 AI 供参考
+        if (!wList.length && state.activeDraft && hasDraftProgress(state.activeDraft)) {
+          wList.push({ ...state.activeDraft, totalVolume: 0, durationMin: 0 });
+        }
+        runAnalysis({
+          scopeType: 'day',
+          scopeLabel: `今日复盘 ${formatShortDate(today)}`,
+          workouts: wList,
+          sports: state.extraSports.filter(s => s.date === today),
+          metrics: state.bodyMetrics.filter(m => m.date === today),
+          extraContext: `今日日期 ${today}，处于第 ${cycle.week} 周。`
+        });
+      } else if (mode === 'week') {
+        const wkNum = preview.weekNum;
+        runAnalysis({
+          scopeType: 'week',
+          scopeLabel: `W${wkNum} 周复盘 (${formatShortDate(preview.wkStart)}-${formatShortDate(preview.wkEnd)})`,
+          workouts: state.workouts.filter(w => w.week === wkNum || (w.date >= preview.wkStart && w.date <= preview.wkEnd)),
+          sports: state.extraSports.filter(s => s.date >= preview.wkStart && s.date <= preview.wkEnd),
+          metrics: state.bodyMetrics.filter(m => m.date >= preview.wkStart && m.date <= preview.wkEnd),
+          extraContext: `阶段「${preview.phase.name}」，目标重点：${preview.phase.focus}`
+        });
+      } else {
+        const ph = preview.phase;
+        const pStart = addDays(state.profile.planStartDate, (ph.weeks[0] - 1) * 7);
+        const pEnd = addDays(state.profile.planStartDate, ph.weeks[ph.weeks.length - 1] * 7 - 1);
+        runAnalysis({
+          scopeType: 'phase',
+          scopeLabel: `${ph.shortName} (W${ph.weeks[0]}-W${ph.weeks[ph.weeks.length - 1]})`,
+          workouts: state.workouts.filter(w => ph.weeks.includes(w.week) || (w.date >= pStart && w.date <= pEnd)),
+          sports: state.extraSports.filter(s => s.date >= pStart && s.date <= pEnd),
+          metrics: state.bodyMetrics.filter(m => m.date >= pStart && m.date <= pEnd),
+          extraContext: `阶段目标：${ph.focus}；强度要求：${ph.intensityHint}`
+        });
+      }
+    });
+  });
+
+  $$('[data-pick-report]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      activeReportId = btn.dataset.pickReport;
+      renderPlanView();
+    });
+  });
+
+  $$('[data-analyze-wk]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const w = state.workouts.find(x => x.id === btn.dataset.analyzeWk);
+      if (!w) return;
+      runAnalysis({
+        scopeType: 'single',
+        scopeLabel: `${formatShortDate(w.date)} ${w.title}`,
+        workouts: [w],
+        sports: state.extraSports.filter(s => s.date === w.date),
+        metrics: state.bodyMetrics.filter(m => m.date === w.date),
+        extraContext: `单次训练深挖复盘，属于第 ${w.week} 周。`
+      });
+      $('#ai-analysis-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
 
   $$('[data-preview-week]').forEach(btn => {
     btn.addEventListener('click', () => {

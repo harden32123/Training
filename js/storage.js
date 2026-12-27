@@ -54,7 +54,9 @@ export function createInitialState() {
     // 按「场地+星期」持久化的编辑草稿池，避免切换日期/刷新覆盖已改动作或进度
     draftsByKey: {},
     // 悬浮倒计时持久化（基于绝对时间戳 endTime，熄屏/切后台/重开仍精准倒计时）
-    activeTimer: null
+    activeTimer: null,
+    // 保存的 AI 训练分析复盘报告（支持当天与各周期周/阶段）
+    aiReports: []
   };
 }
 
@@ -92,7 +94,8 @@ export function loadState() {
       nutritionLogs: parsed.nutritionLogs && typeof parsed.nutritionLogs === 'object' ? parsed.nutritionLogs : {},
       bodyMetrics: Array.isArray(parsed.bodyMetrics) && parsed.bodyMetrics.length ? parsed.bodyMetrics : base.bodyMetrics,
       draftsByKey: parsed.draftsByKey && typeof parsed.draftsByKey === 'object' ? parsed.draftsByKey : {},
-      activeTimer: parsed.activeTimer && typeof parsed.activeTimer === 'object' ? parsed.activeTimer : null
+      activeTimer: parsed.activeTimer && typeof parsed.activeTimer === 'object' ? parsed.activeTimer : null,
+      aiReports: Array.isArray(parsed.aiReports) ? parsed.aiReports : []
     };
   } catch (e) {
     console.warn('loadState failed, using default', e);
