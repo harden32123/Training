@@ -57,7 +57,7 @@ let previewEnvOverride = null; // null | 'gym' | 'home'
 
 // 智能编排状态快检
 let smartFatigue = ['fresh'];
-let smartTimeBudget = '60';
+let smartTimeBudget = '90';
 let smartHasSportToday = false;
 let smartUserNote = '';
 let smartRecommendation = null;
@@ -103,8 +103,12 @@ function showToast(msg, ms = 2200) {
   showToast._t = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
-function persist() {
-  saveState(state);
+function persist(silent = false) {
+  const ok = saveState(state);
+  if (!ok && !silent) {
+    showToast('⚠️ 本地存储写入失败（空间可能已满或处于无痕模式）', 3600);
+  }
+  return ok;
 }
 
 // 主题切换（深色运动风 / 浅色极简风 / 跟随系统）
@@ -1157,9 +1161,10 @@ function renderWorkoutView() {
     });
 
     const durationMin = Math.max(15, Math.round((Date.now() - (draft.startedAt || Date.now())) / 60000));
-    state.workouts.push({
+    const finishDate = draft.date || getTodayStr();
+    const newWorkout = {
       id: `wk_${Date.now()}`,
-      date: getTodayStr(),
+      date: finishDate,
       dayOfWeek: draft.dayOfWeek,
       week: draft.week,
       phaseId: draft.phaseId,
@@ -1171,12 +1176,43 @@ function renderWorkoutView() {
       totalVolume: Math.round(totalVolume),
       exercises: savedExercises,
       completedAt: Date.now()
-    });
-    if (state.draftsByKey) delete state.draftsByKey[getDraftKey(draft.dayOfWeek, draft.env)];
+    };
+
+    // 备份旧引用，只有确认 localStorage 真正落盘后才清理草稿，彻底避免丢失已完成记录
+    const prevDraftsByKey = state.draftsByKey ? JSON.parse(JSON.stringify(state.draftsByKey)) : {};
+    const prevActive = state.activeDraft;
+
+    state.workouts.push(newWorkout);
+    if (state.draftsByKey) {
+      delete state.draftsByKey[getDraftKey(draft.dayOfWeek, draft.env)];
+      // 顺带清理同日期同课表槽位的旧残留草稿（防止切换场地/重排后冒出半完成旧进度）
+      for (const k of Object.keys(state.draftsByKey)) {
+        const d = state.draftsByKey[k];
+        if (d && d.date === finishDate && d.code === draft.code) {
+          delete state.draftsByKey[k];
+        }
+      }
+    }
     state.activeDraft = null;
+
+    const ok = persist();
+    let verified = false;
+    try {
+      const checkRaw = localStorage.getItem('apex_athlete_state_v1');
+      verified = !!checkRaw && checkRaw.includes(newWorkout.id);
+    } catch {}
+
+    if (!ok || !verified) {
+      // 回滚内存状态，保留草稿让用户可重试或先导出备份
+      state.workouts = state.workouts.filter(w => w.id !== newWorkout.id);
+      state.draftsByKey = prevDraftsByKey;
+      state.activeDraft = prevActive;
+      showToast('⚠️ 保存未成功写入手机存储，已保留当前草稿！请先检查浏览器存储空间或导出JSON备份。', 4200);
+      return;
+    }
+
     stopAndHideTimer();
-    persist();
-    showToast(`已保存！总容量 ${Math.round(totalVolume)} kg`, 2800);
+    showToast(`✓ 已保存！总容量 ${Math.round(totalVolume)} kg`, 2800);
     switchTab('plan');
   });
 }
@@ -1344,6 +1380,7 @@ function renderPlanView() {
             </div>
           </div>
           <div style="display:flex;gap:4px;flex-shrink:0">
+            <button class="btn btn-secondary sm" type="button" data-edit-wk="${w.id}">编辑</button>
             <button class="btn btn-secondary sm" type="button" data-analyze-wk="${w.id}">AI分析</button>
             <button class="btn btn-ghost sm" type="button" data-del-wk="${w.id}">删</button>
           </div>
@@ -1481,6 +1518,10 @@ function renderPlanView() {
   $('#btn-export-csv-inline')?.addEventListener('click', () => {
     exportWorkoutsCSV(state);
     showToast('已导出 CSV 训练明细表');
+  });
+
+  $$('[data-edit-wk]').forEach(btn => {
+    btn.addEventListener('click', () => openEditWorkoutModal(btn.dataset.editWk));
   });
 
   $$('[data-del-wk]').forEach(btn => {
@@ -1919,7 +1960,181 @@ function toggleEnvMode() {
   showToast(`已切换为：${next === 'home' ? '居家小器械模式' : '学校健身房模式'}`);
 }
 
-// 手动添加 / 编辑当前训练课里的动作
+// 编辑已保存的历史训练记录（可改日期/标题/时长/备注/每个动作与组数，自动重算总容量）
+function openEditWorkoutModal(workoutId) {
+  const target = state.workouts.find(w => w.id === workoutId);
+  if (!target) return;
+  const copy = JSON.parse(JSON.stringify(target));
+  if (!Array.isArray(copy.exercises)) copy.exercises = [];
+
+  const renderBody = () => {
+    const html = `
+      <div class="form-grid-2">
+        <div class="field"><label>训练日期</label><input class="input" id="hw-date" type="date" value="${esc(copy.date)}"></div>
+        <div class="field"><label>场地</label>
+          <select class="select" id="hw-env">
+            <option value="gym" ${copy.env === 'gym' ? 'selected' : ''}>🏋️ 健身房</option>
+            <option value="home" ${copy.env === 'home' ? 'selected' : ''}>🏠 居家</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-grid-2">
+        <div class="field"><label>训练标题</label><input class="input" id="hw-title" value="${esc(copy.title)}"></div>
+        <div class="field"><label>时长(分钟)</label><input class="input tabular" id="hw-dur" type="number" min="1" max="360" value="${copy.durationMin || 60}"></div>
+      </div>
+      <div class="field"><label>备注</label><textarea class="textarea" id="hw-note" rows="2">${esc(copy.note || '')}</textarea></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+        <strong style="font-size:13px">动作明细（${copy.exercises.length} 项）</strong>
+        <button class="btn btn-secondary sm" type="button" id="hw-add-ex">+ 添加动作</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        ${copy.exercises.map((ex, eIdx) => `
+          <div class="ex-card" style="padding:10px">
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">
+              <input class="input" style="padding:6px 8px;font-size:13px;font-weight:700" data-hw-exname="${eIdx}" value="${esc(ex.name)}" placeholder="动作名称">
+              <button class="ex-tool-btn danger" type="button" data-hw-delex="${eIdx}" title="删除动作">×</button>
+            </div>
+            <div class="set-header" style="grid-template-columns:24px 1fr 1fr 48px 34px">
+              <span>#</span><span>重量</span><span>次数</span><span>RPE</span><span>完</span>
+            </div>
+            ${(ex.sets || []).map((s, sIdx) => `
+              <div class="set-row ${s.done ? 'done' : ''}" style="grid-template-columns:24px 1fr 1fr 48px 34px;margin-top:4px">
+                <span class="set-num">${sIdx + 1}</span>
+                <input class="set-input" type="number" inputmode="decimal" step="0.5" data-hw-f="${eIdx}-${sIdx}-weight" value="${esc(s.weight)}">
+                <input class="set-input" type="text" data-hw-f="${eIdx}-${sIdx}-reps" value="${esc(s.reps)}">
+                <input class="set-input" type="number" inputmode="decimal" step="0.5" data-hw-f="${eIdx}-${sIdx}-rpe" value="${esc(s.rpe)}">
+                <button class="set-check" style="width:32px;height:30px;font-size:13px" type="button" data-hw-done="${eIdx}-${sIdx}">${s.done ? '✓' : '○'}</button>
+              </div>
+            `).join('')}
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <button class="btn btn-ghost sm" type="button" data-hw-addset="${eIdx}">+ 加一组</button>
+              ${(ex.sets || []).length > 1 ? `<button class="btn btn-ghost sm" type="button" data-hw-remset="${eIdx}">- 删一组</button>` : ''}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <button class="btn btn-primary full" type="button" id="hw-save">保存修改并重算容量</button>
+    `;
+
+    openModal('编辑历史训练记录', html, (body) => {
+      const syncMeta = () => {
+        copy.date = body.querySelector('#hw-date').value || copy.date;
+        copy.env = body.querySelector('#hw-env').value || copy.env;
+        copy.title = body.querySelector('#hw-title').value.trim() || copy.title;
+        copy.durationMin = Math.max(1, Number(body.querySelector('#hw-dur').value) || 60);
+        copy.note = body.querySelector('#hw-note').value;
+      };
+      body.querySelector('#hw-date').addEventListener('change', syncMeta);
+      body.querySelector('#hw-env').addEventListener('change', syncMeta);
+      body.querySelector('#hw-title').addEventListener('input', syncMeta);
+      body.querySelector('#hw-dur').addEventListener('input', syncMeta);
+      body.querySelector('#hw-note').addEventListener('input', syncMeta);
+
+      body.querySelectorAll('[data-hw-exname]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          copy.exercises[Number(inp.dataset.hwExname)].name = inp.value;
+        });
+      });
+      body.querySelectorAll('[data-hw-f]').forEach(inp => {
+        inp.addEventListener('input', () => {
+          const [eIdx, sIdx, field] = inp.dataset.hwF.split('-');
+          copy.exercises[Number(eIdx)].sets[Number(sIdx)][field] = inp.value;
+        });
+      });
+      body.querySelectorAll('[data-hw-done]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncMeta();
+          const [eIdx, sIdx] = btn.dataset.hwDone.split('-').map(Number);
+          const s = copy.exercises[eIdx].sets[sIdx];
+          s.done = !s.done;
+          renderBody();
+        });
+      });
+      body.querySelectorAll('[data-hw-addset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncMeta();
+          const ex = copy.exercises[Number(btn.dataset.hwAddset)];
+          const last = ex.sets[ex.sets.length - 1] || { weight: '', reps: '10', rpe: '8' };
+          ex.sets.push({ weight: last.weight, reps: last.reps, rpe: last.rpe, done: true });
+          renderBody();
+        });
+      });
+      body.querySelectorAll('[data-hw-remset]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncMeta();
+          const ex = copy.exercises[Number(btn.dataset.hwRemset)];
+          if (ex.sets.length > 1) ex.sets.pop();
+          renderBody();
+        });
+      });
+      body.querySelectorAll('[data-hw-delex]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncMeta();
+          copy.exercises.splice(Number(btn.dataset.hwDelex), 1);
+          renderBody();
+        });
+      });
+      body.querySelector('#hw-add-ex').addEventListener('click', () => {
+        syncMeta();
+        copy.exercises.push({
+          id: `hw_${Date.now()}`,
+          category: 'accessory',
+          name: '新增动作',
+          sets: [{ weight: '', reps: '10', rpe: '8', done: true }]
+        });
+        renderBody();
+      });
+      body.querySelector('#hw-save').addEventListener('click', () => {
+        syncMeta();
+        let totalVol = 0;
+        for (const ex of copy.exercises) {
+          for (const s of (ex.sets || [])) {
+            const w = Number(s.weight) || 0;
+            const r = parseInt(String(s.reps), 10) || 0;
+            if (s.done && w > 0 && r > 0) totalVol += w * r;
+          }
+        }
+        copy.totalVolume = Math.round(totalVol);
+        copy.dayOfWeek = getWeekdayMon1(copy.date);
+        const cyc = getCycleWeekForDate(copy.date, state.profile);
+        copy.week = cyc.week;
+        const idx = state.workouts.findIndex(w => w.id === workoutId);
+        if (idx >= 0) state.workouts[idx] = copy;
+        persist();
+        closeModal();
+        renderPlanView();
+        showToast(`已更新记录！新容量 ${copy.totalVolume} kg`);
+      });
+    });
+  };
+  renderBody();
+}
+
+// 清理已被对应完成记录覆盖的陈旧残留草稿
+function pruneCompletedStaleDrafts() {
+  let changed = false;
+  const isCompletedDraft = (d) => {
+    if (!d) return false;
+    return state.workouts.some(
+      w => w.date === d.date && w.code === d.code && (w.completedAt || 0) >= (d.startedAt || 0)
+    );
+  };
+  if (state.draftsByKey) {
+    for (const k of Object.keys(state.draftsByKey)) {
+      if (isCompletedDraft(state.draftsByKey[k])) {
+        delete state.draftsByKey[k];
+        changed = true;
+      }
+    }
+  }
+  if (state.activeDraft && isCompletedDraft(state.activeDraft)) {
+    state.activeDraft = null;
+    changed = true;
+  }
+  if (changed) persist(true);
+}
+
+// 编辑当前训练课里的动作
 function openExerciseEditorModal(draft, exIdx) {
   const isNew = exIdx < 0;
   const ex = isNew ? {
@@ -2428,10 +2643,23 @@ function init() {
       btn.addEventListener('click', () => adjustTimer(Number(btn.dataset.timerAdj)));
     });
 
+    // 启动时清理已被完成记录覆盖的陈旧草稿，避免再出现“昨天已完成却还冒出半成品”
+    pruneCompletedStaleDrafts();
+
     // 若存在未完成的进行中/自定义训练草稿，启动时自动对齐其星期，防止被覆盖！
     if (state.activeDraft && hasDraftProgress(state.activeDraft)) {
       selectedDayOfWeek = state.activeDraft.dayOfWeek || selectedDayOfWeek;
     }
+
+    // 多标签页 / Safari 与主屏 PWA 同步：其他页面写入时自动刷新内存状态，避免旧页覆盖新记录
+    window.addEventListener('storage', (e) => {
+      if (e.key === 'apex_athlete_state_v1') {
+        state = loadState();
+        pruneCompletedStaleDrafts();
+        restoreTimerFromState();
+        renderCurrentView();
+      }
+    });
 
     // 恢复熄屏/后台前正在进行的倒计时
     restoreTimerFromState();

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'apex-athlete-v6';
+const CACHE_NAME = 'apex-athlete-v7';
 const ASSETS = [
   './',
   './index.html',
