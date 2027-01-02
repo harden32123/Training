@@ -347,6 +347,93 @@ function findLastLoggedWeight(exId, env) {
 // ==========================================
 // 悬浮音频倒计时器（基于绝对时间戳 endTime，熄屏/切后台/重开不丢秒）
 // ==========================================
+const REST_NOTIF_ID = 9001;
+let wakeLockSentinel = null;
+let nativeChannelReady = false;
+
+function getNativeLocalNotifications() {
+  try {
+    const cap = window.Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      return cap.Plugins?.LocalNotifications || null;
+    }
+  } catch {}
+  return null;
+}
+
+async function ensureNativeNotifChannel() {
+  const LN = getNativeLocalNotifications();
+  if (!LN || nativeChannelReady) return LN;
+  try {
+    const perm = await LN.checkPermissions();
+    if (perm.display !== 'granted') {
+      await LN.requestPermissions();
+    }
+    await LN.createChannel({
+      id: 'apex_rest_timer',
+      name: '休息倒计时闹钟',
+      description: '组间休息结束时锁屏/后台响铃与震动提醒',
+      importance: 5,
+      visibility: 1,
+      vibration: true
+    });
+    nativeChannelReady = true;
+  } catch (e) {
+    console.warn('LocalNotifications setup skipped:', e);
+  }
+  return LN;
+}
+
+async function scheduleNativeRestAlarm(endTimeMs) {
+  const LN = await ensureNativeNotifChannel();
+  if (!LN || !endTimeMs || endTimeMs <= Date.now() + 1000) return;
+  try {
+    await LN.cancel({ notifications: [{ id: REST_NOTIF_ID }] });
+    await LN.schedule({
+      notifications: [
+        {
+          id: REST_NOTIF_ID,
+          title: '休息结束！',
+          body: '回到动作，开始下一组训练 💪',
+          channelId: 'apex_rest_timer',
+          schedule: { at: new Date(endTimeMs), allowWhileIdle: true },
+          autoCancel: true
+        }
+      ]
+    });
+  } catch (e) {
+    console.warn('scheduleNativeRestAlarm failed:', e);
+  }
+}
+
+async function cancelNativeRestAlarm() {
+  const LN = getNativeLocalNotifications();
+  if (!LN) return;
+  try {
+    await LN.cancel({ notifications: [{ id: REST_NOTIF_ID }] });
+  } catch {}
+}
+
+// 网页/PWA 模式下倒计时运行期间自动保持屏幕常亮（防止放地上熄屏漏听）
+async function requestScreenWakeLock() {
+  if (getNativeLocalNotifications()) return; // 原生 App 已有系统锁屏闹钟，无需强制常亮
+  try {
+    if ('wakeLock' in navigator && !wakeLockSentinel && document.visibilityState === 'visible') {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', () => { wakeLockSentinel = null; });
+    }
+  } catch {}
+}
+
+function releaseScreenWakeLock() {
+  try {
+    if (wakeLockSentinel) {
+      wakeLockSentinel.release().catch(() => {});
+      wakeLockSentinel = null;
+    }
+  } catch {}
+}
+
 function formatMMSS(sec) {
   const s = Math.max(0, Math.round(sec));
   const m = Math.floor(s / 60);
@@ -387,6 +474,7 @@ function syncTimerFromClock(allowSound = true) {
   const remain = Math.ceil((timer.endTime - Date.now()) / 1000);
   if (remain > 0) {
     timer.remainSec = remain;
+    requestScreenWakeLock();
     if (allowSound && remain <= 3 && timer.lastTickPlayed !== remain && state.profile.settings.soundEnabled) {
       timer.lastTickPlayed = remain;
       playCountdownTick(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
@@ -398,6 +486,8 @@ function syncTimerFromClock(allowSound = true) {
     timer.endTime = null;
     timer.lastTickPlayed = null;
     clearTimerLoop();
+    cancelNativeRestAlarm();
+    releaseScreenWakeLock();
     saveTimerState();
     renderTimerBar();
     if (allowSound && state.profile.settings.soundEnabled) {
@@ -450,6 +540,8 @@ function startTimer(seconds) {
   timer.running = true;
   timer.visible = true;
   saveTimerState();
+  scheduleNativeRestAlarm(timer.endTime);
+  requestScreenWakeLock();
   renderTimerBar();
   ensureTimerLoop();
 }
@@ -465,10 +557,14 @@ function toggleTimerPause() {
     timer.running = false;
     timer.endTime = null;
     clearTimerLoop();
+    cancelNativeRestAlarm();
+    releaseScreenWakeLock();
   } else {
     timer.running = true;
     timer.endTime = Date.now() + timer.remainSec * 1000;
     timer.lastTickPlayed = null;
+    scheduleNativeRestAlarm(timer.endTime);
+    requestScreenWakeLock();
     ensureTimerLoop();
   }
   saveTimerState();
@@ -479,6 +575,7 @@ function adjustTimer(delta) {
   if (timer.running && timer.endTime) {
     timer.endTime = Math.max(Date.now() + 5000, timer.endTime + delta * 1000);
     timer.remainSec = Math.ceil((timer.endTime - Date.now()) / 1000);
+    scheduleNativeRestAlarm(timer.endTime);
   } else {
     timer.remainSec = Math.max(5, timer.remainSec + delta);
   }
@@ -490,6 +587,8 @@ function adjustTimer(delta) {
 
 function stopAndHideTimer() {
   clearTimerLoop();
+  cancelNativeRestAlarm();
+  releaseScreenWakeLock();
   timer.running = false;
   timer.endTime = null;
   timer.lastTickPlayed = null;

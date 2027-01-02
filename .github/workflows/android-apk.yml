@@ -1,0 +1,87 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Capacitor dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare web assets into www/
+        run: node scripts/prepare-web.js
+
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Add notification & exact alarm permissions to AndroidManifest.xml
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          perms = [
+              '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+              '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />',
+              '<uses-permission android:name="android.permission.USE_EXACT_ALARM" />',
+              '<uses-permission android:name="android.permission.VIBRATE" />',
+              '<uses-permission android:name="android.permission.WAKE_LOCK" />',
+          ]
+          missing = [p for p in perms if p.split('"')[1] not in text]
+          if missing:
+              insert = "\n    ".join(missing) + "\n"
+              text = text.replace("</manifest>", f"    {insert}</manifest>")
+              manifest.write_text(text, encoding="utf-8")
+          print("Patched AndroidManifest.xml with", len(missing), "permissions")
+          PY
+
+      - name: Apply APEX launcher icon
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          src = Path("icons/icon-512.png")
+          res = Path("android/app/src/main/res")
+          if src.exists():
+              for d in res.glob("mipmap-*"):
+                  for name in ["ic_launcher.png", "ic_launcher_round.png", "ic_launcher_foreground.png"]:
+                      target = d / name
+                      if target.exists():
+                          shutil.copy2(src, target)
+              print("Copied APEX launcher icons")
+          PY
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: APEX-Athlete-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30

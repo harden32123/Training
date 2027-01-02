@@ -13,6 +13,8 @@ desktop.ini
 apex-athlete-backup-*.json
 apex-workouts-*.csv
 
-# Dependencies / logs
+# Dependencies / logs / Capacitor build output
 node_modules/
+www/
+android/
 *.log

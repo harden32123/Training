@@ -1,0 +1,13 @@
+{
+  "appId": "com.apex.athlete",
+  "appName": "APEX训练",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#00E59B"
+    }
+  }
+}
