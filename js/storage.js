@@ -262,17 +262,55 @@ export function buildBackupJSONString(state) {
   return JSON.stringify(payload, null, 2);
 }
 
-// 导出完整 JSON 备份
-export function exportJSON(state) {
-  downloadText(
-    buildBackupJSONString(state),
-    `apex-athlete-backup-${getTodayStr()}.json`,
-    'application/json;charset=utf-8'
-  );
+// 智能导出文件：
+// - 安卓原生 APK：通过 Capacitor Filesystem 写入手机 Documents 文件夹，并拉起原生 Share 面板分享/另存为真实文件
+// - 手机/电脑浏览器：触发标准浏览器下载到 Download / 下载 文件夹
+async function exportFileSmart({ content, filename, mime, title }) {
+  try {
+    const cap = window.Capacitor;
+    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) {
+      const Filesystem = cap.Plugins?.Filesystem;
+      const Share = cap.Plugins?.Share;
+      if (Filesystem && typeof Filesystem.writeFile === 'function') {
+        const res = await Filesystem.writeFile({
+          path: filename,
+          data: content,
+          directory: 'DOCUMENTS',
+          encoding: 'utf8',
+          recursive: true
+        });
+        if (Share && typeof Share.share === 'function' && res?.uri) {
+          try {
+            await Share.share({
+              title: title || filename,
+              url: res.uri,
+              dialogTitle: '保存或分享导出文件'
+            });
+          } catch {}
+        }
+        return { ok: true, mode: 'native', location: `Documents/${filename}` };
+      }
+    }
+  } catch (e) {
+    console.warn('Native export failed, falling back to browser download:', e);
+  }
+  downloadText(content, filename, mime);
+  return { ok: true, mode: 'browser', location: `Download/${filename}` };
 }
 
-// 导出 CSV 训练明细表（含 BOM 以便 Excel 直接打开中文不乱码）
-export function exportWorkoutsCSV(state) {
+// 导出完整 JSON 备份
+export async function exportJSON(state) {
+  const filename = `apex-athlete-backup-${getTodayStr()}.json`;
+  return exportFileSmart({
+    content: buildBackupJSONString(state),
+    filename,
+    mime: 'application/json;charset=utf-8',
+    title: filename
+  });
+}
+
+// 生成 CSV 训练明细字符串（含 BOM 以便 Excel/WPS 直接打开中文不乱码）
+export function buildWorkoutsCSVString(state) {
   const header = ['日期', '周期周数', '场地模式', '训练课', '动作名称', '组号', '重量(kg)', '次数/时长', 'RPE', '是否完成'];
   const rows = [header.join(',')];
   for (const w of state.workouts) {
@@ -293,11 +331,18 @@ export function exportWorkoutsCSV(state) {
       });
     }
   }
-  downloadText(
-    '\uFEFF' + rows.join('\n'),
-    `apex-workouts-${getTodayStr()}.csv`,
-    'text/csv;charset=utf-8'
-  );
+  return '\uFEFF' + rows.join('\n');
+}
+
+// 导出 CSV 训练明细表
+export async function exportWorkoutsCSV(state) {
+  const filename = `apex-workouts-${getTodayStr()}.csv`;
+  return exportFileSmart({
+    content: buildWorkoutsCSVString(state),
+    filename,
+    mime: 'text/csv;charset=utf-8',
+    title: filename
+  });
 }
 
 function csvCell(v) {

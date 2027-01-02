@@ -1636,9 +1636,9 @@ function renderPlanView() {
     });
   });
 
-  $('#btn-export-csv-inline')?.addEventListener('click', () => {
-    exportWorkoutsCSV(state);
-    showToast('已导出 CSV 训练明细表');
+  $('#btn-export-csv-inline')?.addEventListener('click', async () => {
+    const res = await exportWorkoutsCSV(state);
+    showToast(`已导出到：${res.location}`, 3400);
   });
 
   $$('[data-edit-wk]').forEach(btn => {
@@ -2770,9 +2770,9 @@ function openSettingsModal() {
       openExportBackupModal();
     });
 
-    body.querySelector('#btn-export-csv').addEventListener('click', () => {
-      exportWorkoutsCSV(state);
-      showToast('浏览器模式已下载到「Download / 下载」文件夹');
+    body.querySelector('#btn-export-csv').addEventListener('click', async () => {
+      const res = await exportWorkoutsCSV(state);
+      showToast(`已导出到：${res.location}`, 3400);
     });
 
     body.querySelector('#input-import-json').addEventListener('change', async (e) => {
@@ -2824,14 +2824,13 @@ function openExportBackupModal() {
     <div class="alert-banner info">
       <div>
         ${isNative
-          ? '检测到你正在使用<b>安卓 App</b>：系统会拦截普通网页下载，建议点下方<b>「一键复制」</b>粘贴到微信「文件传输助手」或手机备忘录保存！'
+          ? '安卓 App 内点<b>「保存文件/分享」</b>会直接写入手机<b>「文件管理 → Documents」</b>文件夹并弹出分享面板；也可<b>「一键复制」</b>发给微信。'
           : '浏览器通常保存在手机<b>「文件管理 → Download / 下载」</b>文件夹。若找不到，也可直接点下方<b>「一键复制」</b>保存！'}
       </div>
     </div>
     <div class="btn-row">
-      <button class="btn btn-primary sm" type="button" id="btn-copy-backup-json">📋 一键复制全部</button>
-      ${canShare ? `<button class="btn btn-secondary sm" type="button" id="btn-share-backup-json">📤 系统分享</button>` : ''}
-      <button class="btn btn-secondary sm" type="button" id="btn-dl-backup-json">⬇ 下载文件</button>
+      <button class="btn btn-primary sm" type="button" id="btn-dl-backup-json">${isNative ? '💾 保存文件/分享' : '⬇ 下载文件'}</button>
+      <button class="btn btn-secondary sm" type="button" id="btn-copy-backup-json">📋 一键复制</button>
     </div>
     <div class="field">
       <label>备份预览（共 ${jsonStr.length} 字符，含 ${state.workouts.length} 条训练记录）</label>
@@ -2861,9 +2860,9 @@ function openExportBackupModal() {
         });
       } catch {}
     });
-    body.querySelector('#btn-dl-backup-json').addEventListener('click', () => {
-      exportJSON(state);
-      showToast(isNative ? '已尝试触发下载；如未找到请用上方「一键复制」' : '已下载到手机「Download / 下载」文件夹');
+    body.querySelector('#btn-dl-backup-json').addEventListener('click', async () => {
+      const res = await exportJSON(state);
+      showToast(`已导出到：${res.location}`, 3400);
     });
   });
 }
