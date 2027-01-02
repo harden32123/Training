@@ -29,6 +29,7 @@ import {
   addPhoto,
   deletePhoto,
   compressImageFile,
+  buildBackupJSONString,
   exportJSON,
   exportWorkoutsCSV
 } from './storage.js';
@@ -2664,6 +2665,7 @@ function openSettingsModal() {
         <label>从 JSON 文件恢复数据</label>
         <input class="input" id="input-import-json" type="file" accept="application/json,.json">
       </div>
+      <button class="btn btn-secondary full sm" type="button" id="btn-import-paste-json" style="margin-bottom:8px">📋 直接粘贴 JSON 文本恢复</button>
       <button class="btn btn-danger full sm" type="button" id="btn-reset-all">清空本地数据并恢复初始预设</button>
     </div>
   `, (body) => {
@@ -2765,13 +2767,12 @@ function openSettingsModal() {
     });
 
     body.querySelector('#btn-export-json').addEventListener('click', () => {
-      exportJSON(state);
-      showToast('已导出 JSON 完整备份');
+      openExportBackupModal();
     });
 
     body.querySelector('#btn-export-csv').addEventListener('click', () => {
       exportWorkoutsCSV(state);
-      showToast('已导出 CSV 训练表');
+      showToast('浏览器模式已下载到「Download / 下载」文件夹');
     });
 
     body.querySelector('#input-import-json').addEventListener('change', async (e) => {
@@ -2779,20 +2780,16 @@ function openSettingsModal() {
       if (!file) return;
       try {
         const text = await file.text();
-        const parsed = JSON.parse(text);
-        const imported = parsed.data || parsed;
-        if (!imported.profile || !Array.isArray(imported.workouts)) {
-          throw new Error('格式无效');
-        }
-        state = { ...createInitialState(), ...imported };
-        persist();
-        closeModal();
-        renderCurrentView();
-        showToast('备份数据已成功恢复！');
+        importBackupText(text);
       } catch (err) {
         console.error(err);
         showToast('导入失败：JSON 文件格式不正确');
       }
+    });
+
+    const pasteBtn = body.querySelector('#btn-import-paste-json');
+    pasteBtn?.addEventListener('click', () => {
+      openPasteImportModal();
     });
 
     body.querySelector('#btn-reset-all').addEventListener('click', () => {
@@ -2802,6 +2799,95 @@ function openSettingsModal() {
       closeModal();
       renderCurrentView();
       showToast('已恢复初始预设');
+    });
+  });
+}
+
+function importBackupText(text) {
+  const parsed = JSON.parse(text);
+  const imported = parsed.data || parsed;
+  if (!imported.profile || !Array.isArray(imported.workouts)) {
+    throw new Error('格式无效');
+  }
+  state = { ...createInitialState(), ...imported };
+  persist();
+  closeModal();
+  renderCurrentView();
+  showToast('备份数据已成功恢复！');
+}
+
+function openExportBackupModal() {
+  const jsonStr = buildBackupJSONString(state);
+  const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const canShare = !!(navigator.share);
+  openModal('导出 JSON 备份', `
+    <div class="alert-banner info">
+      <div>
+        ${isNative
+          ? '检测到你正在使用<b>安卓 App</b>：系统会拦截普通网页下载，建议点下方<b>「一键复制」</b>粘贴到微信「文件传输助手」或手机备忘录保存！'
+          : '浏览器通常保存在手机<b>「文件管理 → Download / 下载」</b>文件夹。若找不到，也可直接点下方<b>「一键复制」</b>保存！'}
+      </div>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary sm" type="button" id="btn-copy-backup-json">📋 一键复制全部</button>
+      ${canShare ? `<button class="btn btn-secondary sm" type="button" id="btn-share-backup-json">📤 系统分享</button>` : ''}
+      <button class="btn btn-secondary sm" type="button" id="btn-dl-backup-json">⬇ 下载文件</button>
+    </div>
+    <div class="field">
+      <label>备份预览（共 ${jsonStr.length} 字符，含 ${state.workouts.length} 条训练记录）</label>
+      <textarea class="textarea tabular" id="export-json-textarea" rows="8" readonly style="font-size:11px">${esc(jsonStr)}</textarea>
+    </div>
+  `, (body) => {
+    const ta = body.querySelector('#export-json-textarea');
+    body.querySelector('#btn-copy-backup-json').addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(jsonStr);
+        } else {
+          ta.select();
+          document.execCommand('copy');
+        }
+        showToast('已复制！快粘贴到微信文件传输助手或备忘录保存');
+      } catch {
+        ta.select();
+        showToast('请长按上方文本框全选复制');
+      }
+    });
+    body.querySelector('#btn-share-backup-json')?.addEventListener('click', async () => {
+      try {
+        await navigator.share({
+          title: `APEX训练备份-${getTodayStr()}`,
+          text: jsonStr
+        });
+      } catch {}
+    });
+    body.querySelector('#btn-dl-backup-json').addEventListener('click', () => {
+      exportJSON(state);
+      showToast(isNative ? '已尝试触发下载；如未找到请用上方「一键复制」' : '已下载到手机「Download / 下载」文件夹');
+    });
+  });
+}
+
+function openPasteImportModal() {
+  openModal('粘贴 JSON 文本恢复', `
+    <div class="dim">把你之前复制到微信或备忘录的完整 JSON 备份粘贴到下面即可恢复：</div>
+    <div class="field">
+      <textarea class="textarea tabular" id="paste-json-input" rows="8" placeholder='{"exportedAt": "...", "data": { ... }}'></textarea>
+    </div>
+    <button class="btn btn-primary full" type="button" id="btn-do-paste-import">立即恢复数据</button>
+  `, (body) => {
+    body.querySelector('#btn-do-paste-import').addEventListener('click', () => {
+      const txt = body.querySelector('#paste-json-input').value.trim();
+      if (!txt) {
+        showToast('请先粘贴 JSON 内容');
+        return;
+      }
+      try {
+        importBackupText(txt);
+      } catch (err) {
+        console.error(err);
+        showToast('恢复失败：JSON 格式不正确');
+      }
     });
   });
 }

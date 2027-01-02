@@ -252,15 +252,20 @@ export function compressImageFile(file, maxDim = 1080, quality = 0.8) {
   });
 }
 
-// 导出完整 JSON 备份
-export function exportJSON(state) {
+// 生成完整 JSON 备份字符串（方便复制/分享/下载）
+export function buildBackupJSONString(state) {
   const payload = {
     exportedAt: new Date().toISOString(),
     app: 'APEX Athlete PWA',
     data: state
   };
+  return JSON.stringify(payload, null, 2);
+}
+
+// 导出完整 JSON 备份
+export function exportJSON(state) {
   downloadText(
-    JSON.stringify(payload, null, 2),
+    buildBackupJSONString(state),
     `apex-athlete-backup-${getTodayStr()}.json`,
     'application/json;charset=utf-8'
   );
