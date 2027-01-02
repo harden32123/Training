@@ -22,6 +22,9 @@ import {
   createInitialState,
   getSavedApiKey,
   setSavedApiKey,
+  saveCustomSound,
+  getCustomSound,
+  deleteCustomSound,
   listPhotos,
   addPhoto,
   deletePhoto,
@@ -37,7 +40,13 @@ import {
   requestDeepSeekModifyWorkout,
   requestDeepSeekAnalyzeTraining
 } from './ai.js';
-import { unlockAudio, playCountdownTick, playRestComplete, playCheckSound } from './audio.js';
+import {
+  SOUND_PRESETS,
+  unlockAudio,
+  playCountdownTick,
+  playRestComplete,
+  playCheckSound
+} from './audio.js';
 import { renderLineChartSVG, renderBarChartSVG } from './charts.js';
 
 // 全局应用状态
@@ -45,6 +54,7 @@ let state = loadState();
 let currentTab = 'today';
 let selectedDayOfWeek = getWeekdayMon1(getTodayStr());
 let photos = [];
+let customSoundDataUrl = null;
 let photoCompareMode = 'slider'; // 'slider' | 'sbs'
 let photoAngleFilter = 'all';
 let compareLeftId = null;
@@ -370,9 +380,9 @@ async function ensureNativeNotifChannel() {
       await LN.requestPermissions();
     }
     await LN.createChannel({
-      id: 'apex_rest_timer',
-      name: '休息倒计时闹钟',
-      description: '组间休息结束时锁屏/后台响铃与震动提醒',
+      id: 'apex_rest_timer_v2',
+      name: '休息倒计时强提醒',
+      description: '组间休息结束时锁屏/后台响铃与强震动提醒',
       importance: 5,
       visibility: 1,
       vibration: true
@@ -394,8 +404,8 @@ async function scheduleNativeRestAlarm(endTimeMs) {
         {
           id: REST_NOTIF_ID,
           title: '休息结束！',
-          body: '回到动作，开始下一组训练 💪',
-          channelId: 'apex_rest_timer',
+          body: state.profile.settings.voiceText || '回到动作，开始下一组训练 💪',
+          channelId: 'apex_rest_timer_v2',
           schedule: { at: new Date(endTimeMs), allowWhileIdle: true },
           autoCancel: true
         }
@@ -477,7 +487,12 @@ function syncTimerFromClock(allowSound = true) {
     requestScreenWakeLock();
     if (allowSound && remain <= 3 && timer.lastTickPlayed !== remain && state.profile.settings.soundEnabled) {
       timer.lastTickPlayed = remain;
-      playCountdownTick(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
+      playCountdownTick(
+        state.profile.settings.soundVolume ?? 1.2,
+        state.profile.settings.vibrateEnabled,
+        remain,
+        state.profile.settings.soundType || 'siren'
+      );
     }
     renderTimerBar();
   } else {
@@ -490,8 +505,14 @@ function syncTimerFromClock(allowSound = true) {
     releaseScreenWakeLock();
     saveTimerState();
     renderTimerBar();
-    if (allowSound && state.profile.settings.soundEnabled) {
-      playRestComplete(state.profile.settings.soundVolume, state.profile.settings.vibrateEnabled);
+    if (allowSound && (state.profile.settings.soundEnabled || state.profile.settings.vibrateEnabled)) {
+      playRestComplete({
+        volume: state.profile.settings.soundEnabled ? (state.profile.settings.soundVolume ?? 1.2) : 0,
+        vibrate: state.profile.settings.vibrateEnabled,
+        soundType: state.profile.settings.soundType || 'siren',
+        voiceText: state.profile.settings.voiceText || '时间到！别歇了，起来干下一组！',
+        customAudioDataUrl
+      });
     }
     showToast('休息结束，开始下一组！', 2800);
   }
@@ -2566,7 +2587,7 @@ function openSettingsModal() {
     </div>
 
     <div class="card" style="padding:12px">
-      <div class="card-kicker blue" style="margin-bottom:6px">界面主题与提示音</div>
+      <div class="card-kicker blue" style="margin-bottom:6px">界面主题、提示音与强震动</div>
       <div class="field" style="margin-bottom:8px">
         <label>外观主题</label>
         <select class="select" id="set-theme">
@@ -2574,6 +2595,28 @@ function openSettingsModal() {
           <option value="light" ${p.settings.theme === 'light' ? 'selected' : ''}>浅色极简风</option>
           <option value="system" ${p.settings.theme === 'system' ? 'selected' : ''}>跟随手机系统自动切换</option>
         </select>
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <label>休息结束提示音风格</label>
+        <select class="select" id="set-sound-type">
+          ${SOUND_PRESETS.map(sp => `<option value="${sp.id}" ${(p.settings.soundType || 'siren') === sp.id ? 'selected' : ''}>${sp.name}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:8px">
+        <label>提示音音量增强：<b id="set-vol-label">${Math.round((p.settings.soundVolume ?? 1.2) * 100)}%</b>（100% 以上为穿透增强档）</label>
+        <input id="set-sound-vol" type="range" min="0.5" max="2.0" step="0.1" value="${p.settings.soundVolume ?? 1.2}" style="width:100%">
+      </div>
+      <div class="field" id="wrap-voice-text" style="margin-bottom:8px;display:${(p.settings.soundType || 'siren') === 'voice' ? 'flex' : 'none'}">
+        <label>语音喊话台词（手机语音合成大声喊出）</label>
+        <input class="input" id="set-voice-text" type="text" placeholder="例如：时间到！起来干下一组！" value="${esc(p.settings.voiceText || '时间到！别歇了，起来干下一组！')}">
+      </div>
+      <div class="field" id="wrap-custom-audio" style="margin-bottom:8px;display:${(p.settings.soundType || 'siren') === 'custom' ? 'flex' : 'none'}">
+        <label>上传自定义提示音（MP3 / WAV / M4A，仅存本机）</label>
+        <input class="input" id="set-custom-audio" type="file" accept="audio/*">
+        <div class="dim" id="custom-audio-status" style="margin-top:4px">
+          ${p.settings.customSoundName ? `已上传：<b>${esc(p.settings.customSoundName)}</b>` : '尚未上传（支持任意剪辑好的喊话音频）'}
+        </div>
+        ${p.settings.customSoundName ? `<button class="btn btn-ghost sm" type="button" id="btn-del-custom-audio" style="align-self:flex-start;margin-top:4px">清除自定义音频</button>` : ''}
       </div>
       <div class="switch-row">
         <span>启用 3-2-1 倒计时与完成提示音</span>
@@ -2584,10 +2627,10 @@ function openSettingsModal() {
         <input id="set-autotimer" type="checkbox" ${p.settings.autoStartTimer ? 'checked' : ''}>
       </div>
       <div class="switch-row">
-        <span>震动反馈</span>
+        <span>到点强力三连震动反馈</span>
         <input id="set-vibrate" type="checkbox" ${p.settings.vibrateEnabled ? 'checked' : ''}>
       </div>
-      <button class="btn btn-secondary full sm" type="button" id="btn-test-beep" style="margin-top:8px">🔊 试听倒计时结束提示音</button>
+      <button class="btn btn-secondary full sm" type="button" id="btn-test-beep" style="margin-top:8px">🔊 试听所选提示音 + 测试强震动</button>
     </div>
 
     <div class="card" style="padding:12px">
@@ -2624,9 +2667,65 @@ function openSettingsModal() {
       <button class="btn btn-danger full sm" type="button" id="btn-reset-all">清空本地数据并恢复初始预设</button>
     </div>
   `, (body) => {
+    const typeSel = body.querySelector('#set-sound-type');
+    const volSlider = body.querySelector('#set-sound-vol');
+    const volLabel = body.querySelector('#set-vol-label');
+    const voiceWrap = body.querySelector('#wrap-voice-text');
+    const customWrap = body.querySelector('#wrap-custom-audio');
+
+    typeSel.addEventListener('change', () => {
+      voiceWrap.style.display = typeSel.value === 'voice' ? 'flex' : 'none';
+      customWrap.style.display = typeSel.value === 'custom' ? 'flex' : 'none';
+    });
+    volSlider.addEventListener('input', () => {
+      volLabel.textContent = `${Math.round(Number(volSlider.value) * 100)}%`;
+    });
+
+    const audioFileInput = body.querySelector('#set-custom-audio');
+    audioFileInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (file.size > 6 * 1024 * 1024) {
+        showToast('音频文件建议不超过 6MB');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          customSoundDataUrl = reader.result;
+          await saveCustomSound({ name: file.name, dataUrl: customSoundDataUrl });
+          p.settings.customSoundName = file.name;
+          persist();
+          const st = body.querySelector('#custom-audio-status');
+          if (st) st.innerHTML = `已上传：<b>${esc(file.name)}</b>`;
+          showToast(`已保存自定义音频：${file.name}`);
+        } catch (err) {
+          console.error(err);
+          showToast('音频保存失败，请换一个较小的文件');
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    body.querySelector('#btn-del-custom-audio')?.addEventListener('click', async () => {
+      await deleteCustomSound();
+      customSoundDataUrl = null;
+      p.settings.customSoundName = '';
+      persist();
+      const st = body.querySelector('#custom-audio-status');
+      if (st) st.textContent = '已清除自定义音频';
+      showToast('已清除自定义音频');
+    });
+
     body.querySelector('#btn-test-beep').addEventListener('click', () => {
       unlockAudio();
-      playRestComplete(p.settings.soundVolume, true);
+      playRestComplete({
+        volume: Number(volSlider.value) || 1.2,
+        vibrate: true,
+        soundType: typeSel.value || 'siren',
+        voiceText: body.querySelector('#set-voice-text')?.value.trim() || '时间到！别歇了，起来干下一组！',
+        customAudioDataUrl
+      });
     });
 
     body.querySelector('#btn-save-settings').addEventListener('click', () => {
@@ -2643,6 +2742,9 @@ function openSettingsModal() {
       p.nutritionTargets.carbsG = Number(body.querySelector('#set-carb').value) || p.nutritionTargets.carbsG;
       p.nutritionTargets.fatG = Number(body.querySelector('#set-fat').value) || p.nutritionTargets.fatG;
       p.settings.theme = body.querySelector('#set-theme').value || 'dark';
+      p.settings.soundType = typeSel.value || 'siren';
+      p.settings.soundVolume = Number(volSlider.value) || 1.2;
+      p.settings.voiceText = body.querySelector('#set-voice-text')?.value.trim() || '时间到！别歇了，起来干下一组！';
       p.settings.soundEnabled = body.querySelector('#set-sound').checked;
       p.settings.autoStartTimer = body.querySelector('#set-autotimer').checked;
       p.settings.vibrateEnabled = body.querySelector('#set-vibrate').checked;
@@ -2783,11 +2885,22 @@ function init() {
     // 立即首屏渲染，绝不被 IndexedDB 阻塞在“加载中…”
     renderCurrentView();
 
-    // 后台异步加载本地体态照
+    // 后台异步加载本地体态照与自定义提示音
     listPhotos()
       .then((items) => {
         photos = items;
         if (currentTab === 'body') renderBodyView();
+      })
+      .catch(() => {});
+
+    getCustomSound()
+      .then((rec) => {
+        if (rec && rec.dataUrl) {
+          customSoundDataUrl = rec.dataUrl;
+          if (rec.name && !state.profile.settings.customSoundName) {
+            state.profile.settings.customSoundName = rec.name;
+          }
+        }
       })
       .catch(() => {});
 

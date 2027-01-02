@@ -5,6 +5,60 @@ const STORAGE_KEY = 'apex_athlete_state_v1';
 const AI_KEY_STORAGE = 'apex_athlete_ai_key_v1';
 const PHOTO_DB_NAME = 'apex_athlete_photos_v1';
 const PHOTO_STORE = 'photos';
+const SOUND_DB_NAME = 'apex_athlete_sounds_v1';
+const SOUND_STORE = 'sounds';
+
+function openSoundDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SOUND_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SOUND_STORE)) {
+        db.createObjectStore(SOUND_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveCustomSound({ name, dataUrl }) {
+  const db = await openSoundDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SOUND_STORE, 'readwrite');
+    tx.objectStore(SOUND_STORE).put({ id: 'rest_complete', name, dataUrl, updatedAt: Date.now() });
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getCustomSound() {
+  try {
+    const db = await openSoundDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(SOUND_STORE, 'readonly');
+      const req = tx.objectStore(SOUND_STORE).get('rest_complete');
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteCustomSound() {
+  try {
+    const db = await openSoundDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(SOUND_STORE, 'readwrite');
+      tx.objectStore(SOUND_STORE).delete('rest_complete');
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    return false;
+  }
+}
 
 // API Key 单独保存在手机本地，绝不随 JSON 导出备份泄露
 export function getSavedApiKey() {

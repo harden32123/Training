@@ -33,7 +33,10 @@ export const DEFAULT_PROFILE = {
     theme: 'dark',           // 'dark' | 'light' | 'system'
     soundEnabled: true,
     vibrateEnabled: true,
-    soundVolume: 0.65,
+    soundVolume: 1.2,        // 0.5 ~ 2.0（默认超清增强）
+    soundType: 'siren',      // 'siren' | 'bell' | 'whistle' | 'voice' | 'custom'
+    voiceText: '时间到！别歇了，起来干下一组！',
+    customSoundName: '',
     defaultRestSec: 90,
     autoStartTimer: true
   },
